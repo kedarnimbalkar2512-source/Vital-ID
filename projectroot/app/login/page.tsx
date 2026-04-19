@@ -3,14 +3,32 @@ import { ShieldPlus } from "lucide-react";
 import { redirect } from "next/navigation";
 
 import { LoginForm } from "@/components/auth/login-form";
-import { AUTH_COOKIE_NAME, AUTH_ROLE_COOKIE_NAME, isSessionRole } from "@/lib/supabase/client";
+import {
+  AUTH_COOKIE_NAME,
+  AUTH_LICENSE_VERIFIED_COOKIE_NAME,
+  AUTH_ROLE_COOKIE_NAME,
+  createServerSupabaseClient,
+  hasSupabaseEnv,
+  isSessionRole
+} from "@/lib/supabase/client";
 
 export default async function LoginPage() {
   const cookieStore = await cookies();
+  const accessToken = cookieStore.get(AUTH_COOKIE_NAME)?.value;
   const roleValue = cookieStore.get(AUTH_ROLE_COOKIE_NAME)?.value;
+  const licenseVerified =
+    cookieStore.get(AUTH_LICENSE_VERIFIED_COOKIE_NAME)?.value === "true";
 
-  if (cookieStore.get(AUTH_COOKIE_NAME)?.value && isSessionRole(roleValue)) {
-    redirect("/dashboard");
+  if (accessToken && isSessionRole(roleValue) && hasSupabaseEnv()) {
+    const supabase = createServerSupabaseClient(accessToken);
+
+    if (supabase) {
+      const { data, error } = await supabase.auth.getUser(accessToken);
+
+      if (!error && data.user && (roleValue !== "doctor" || licenseVerified)) {
+        redirect("/dashboard");
+      }
+    }
   }
 
   return (

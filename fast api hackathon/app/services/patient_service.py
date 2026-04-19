@@ -267,7 +267,7 @@ class PatientService:
         profile, medical_records, alerts, ai_insights, consultations, treatment_history, medical_history, visibility = await asyncio.gather(
             self.user_repository.get_profile_by_id(
                 data_client=data_client,
-                profile_id=patient.get("user_id") or "",
+                profile_id=patient.get("user_id") or patient.get("id") or "",
             ),
             self.patient_repository.get_medical_records(
                 data_client=data_client,
@@ -364,7 +364,7 @@ class PatientService:
     ) -> PatientProfileItem:
         return PatientProfileItem(
             id=str(patient["id"]),
-            user_id=patient.get("user_id"),
+            user_id=patient.get("user_id") or patient.get("id"),
             full_name=profile.get("full_name") or "Unknown patient",
             role=(profile.get("role") or "patient").title(),
             age=patient.get("age"),

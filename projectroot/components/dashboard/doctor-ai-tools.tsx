@@ -22,20 +22,6 @@ import {
   getBrowserAccessToken,
   mapApiPatientFullProfileToLookup
 } from "@/lib/fastapi";
-import { mockDashboardData } from "@/lib/mock-data";
-import { DEMO_SESSION_TOKEN } from "@/lib/supabase/client";
-
-function createDemoPatientLookup(): PatientLookupData {
-  return {
-    patientId: mockDashboardData.profile.id,
-    profile: mockDashboardData.profile,
-    age: null,
-    allergies: mockDashboardData.medicalRecords[0]?.allergies ?? [],
-    conditions: mockDashboardData.medicalRecords[0]?.conditions ?? [],
-    vaccinations: [],
-    medicalRecords: mockDashboardData.medicalRecords
-  };
-}
 
 export function DoctorAiTools() {
   const [patientId, setPatientId] = useState("");
@@ -54,9 +40,8 @@ export function DoctorAiTools() {
       }
 
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setSelectedPatient(createDemoPatientLookup());
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
       const data = await fetchFastApiJson<ApiPatientFullProfileResponse>(

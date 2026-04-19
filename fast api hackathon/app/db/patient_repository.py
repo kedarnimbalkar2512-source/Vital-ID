@@ -76,6 +76,19 @@ class PatientRepository:
         )
         return rows[0] if rows else None
 
+    async def upsert_patient(
+        self,
+        data_client: SupabaseDataClient,
+        *,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        rows = await data_client.upsert(
+            "patients",
+            payload=payload,
+            on_conflict="id",
+        )
+        return rows[0] if rows else None
+
     async def list_restricted_records(
         self,
         data_client: SupabaseDataClient,

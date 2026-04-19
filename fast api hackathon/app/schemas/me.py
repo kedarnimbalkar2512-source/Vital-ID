@@ -10,3 +10,7 @@ class MeResponse(BaseModel):
     name: str
     email: str
     role: UserRole
+
+
+class SessionBootstrapRequest(BaseModel):
+    role: UserRole

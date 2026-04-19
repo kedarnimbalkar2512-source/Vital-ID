@@ -33,12 +33,19 @@ class SupabaseAuthGateway:
 
 
 class SupabaseDataClient:
-    def __init__(self, settings: Settings, access_token: str) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        access_token: str,
+        *,
+        api_key: str | None = None,
+    ) -> None:
         self.settings = settings
         self.base_url = f"{settings.supabase_url}/rest/v1"
         self.access_token = access_token
+        api_key_value = api_key or settings.supabase_anon_key
         self.default_headers = {
-            "apikey": settings.supabase_anon_key,
+            "apikey": api_key_value,
             "Authorization": f"Bearer {access_token}",
             "Accept-Profile": settings.supabase_schema,
             "Content-Profile": settings.supabase_schema,
@@ -223,4 +230,30 @@ def get_request_data_client(
     access_token: str = Depends(get_access_token),
     settings: Settings = Depends(get_settings),
 ) -> SupabaseDataClient:
+    # The current Supabase RLS bundle in this project recursively references
+    # public.profiles for doctor checks. Until that SQL is repaired in the live
+    # database, use the service role client here and keep authorization checks
+    # in FastAPI via get_current_user/require_roles.
+    if settings.supabase_service_role_key:
+        return SupabaseDataClient(
+            settings=settings,
+            access_token=settings.supabase_service_role_key,
+            api_key=settings.supabase_service_role_key,
+        )
     return SupabaseDataClient(settings=settings, access_token=access_token)
+
+
+def get_service_role_data_client(
+    settings: Settings = Depends(get_settings),
+) -> SupabaseDataClient:
+    if not settings.supabase_service_role_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Supabase service role key is not configured.",
+        )
+
+    return SupabaseDataClient(
+        settings=settings,
+        access_token=settings.supabase_service_role_key,
+        api_key=settings.supabase_service_role_key,
+    )

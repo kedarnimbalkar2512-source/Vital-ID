@@ -12,27 +12,9 @@ import {
   fetchFastApiJson,
   getBrowserAccessToken
 } from "@/lib/fastapi";
-import { DEMO_SESSION_TOKEN } from "@/lib/supabase/client";
 
 interface PatternDetectorProps {
   selectedPatient: PatientLookupData | null;
-}
-
-function buildDemoPatternResult(patientName: string, recordCount: number): ApiPatternDetectResponse {
-  return {
-    patterns: [
-      "Repeated monitoring snapshots show a stable chronic-condition history.",
-      "Medication mentions appear across the recent timeline."
-    ],
-    risk_flags: [
-      { flag: "Needs clinician review if symptoms recur", color: "yellow" }
-    ],
-    recommendations: [
-      "Compare the latest record against the prior visit trend.",
-      "Confirm adherence to current medications and follow-up schedule."
-    ],
-    summary: `${patientName} has ${recordCount} recent record(s) available for longitudinal review.`
-  };
 }
 
 export function PatternDetector({ selectedPatient }: PatternDetectorProps) {
@@ -55,14 +37,8 @@ export function PatternDetector({ selectedPatient }: PatternDetectorProps) {
 
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setResult(
-          buildDemoPatternResult(
-            selectedPatient.profile.fullName,
-            selectedPatient.medicalRecords.length
-          )
-        );
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
       const data = await fetchFastApiJson<ApiPatternDetectResponse>("/api/patterns/detect", {

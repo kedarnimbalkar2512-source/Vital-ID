@@ -22,12 +22,10 @@ import {
   getBrowserAccessToken
 } from "@/lib/fastapi";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import { DEMO_SESSION_TOKEN } from "@/lib/supabase/client";
 import { formatDateTime } from "@/lib/utils";
 import type { DiagnosisEntry } from "@/types";
 
 interface DiagnosisWorkspaceProps {
-  demoMode: boolean;
   initialEntries: DiagnosisEntry[];
   canEdit: boolean;
   canViewSensitive: boolean;
@@ -48,7 +46,6 @@ interface AIResult {
 }
 
 export function DiagnosisWorkspace({
-  demoMode,
   initialEntries,
   canEdit,
   canViewSensitive
@@ -111,22 +108,11 @@ export function DiagnosisWorkspace({
     try {
       const accessToken = getBrowserAccessToken();
 
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setAiResult({
-          similar_cases: [
-            { case_id: 1, description: "Comparable demo case with overlapping symptom progression." },
-            { case_id: 2, description: "Demo case emphasizing similar timeline and specialty overlap." },
-            { case_id: 3, description: "Demo case highlighting comparable triage uncertainty." }
-          ],
-          common_patterns: ["Demo differential review", "History correlation", "Specialist follow-up"],
-          suggested_diagnosis: current_diagnosis,
-          confidence: 70,
-          references: ["Review prior records", "Compare treatment response", "Escalate to specialty input"]
-        });
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
-      const data = await fetchFastApiJson<ApiSimilarCasesResponse>("/api/cases/similar", {
+      const data = await fetchFastApiJson<ApiSimilarCasesResponse>("/api/diagnosis/similar-cases", {
         method: "POST",
         accessToken,
         body: JSON.stringify({ symptoms, history, current_diagnosis })
@@ -159,34 +145,32 @@ export function DiagnosisWorkspace({
     try {
       const supabase = createBrowserSupabaseClient();
 
-      if (supabase && !demoMode) {
-        const { data, error } = await supabase
-          .from("diagnoses")
-          .insert([
-            {
-              case_id: caseId,
-              author_name: authorName,
-              specialty,
-              note,
-              status,
-              created_at: newEntry.createdAt,
-              confidence_score: newEntry.confidenceScore
-            }
-          ])
-          .select()
-          .single();
-
-        if (error) throw new Error(error.message);
-        if (data) newEntry.id = String(data.id ?? newEntry.id);
+      if (!supabase) {
+        throw new Error("Supabase client could not be created.");
       }
+
+      const { data, error } = await supabase
+        .from("diagnoses")
+        .insert([
+          {
+            case_id: caseId,
+            author_name: authorName,
+            specialty,
+            note,
+            status,
+            created_at: newEntry.createdAt,
+            confidence_score: newEntry.confidenceScore
+          }
+        ])
+        .select()
+        .single();
+
+      if (error) throw new Error(error.message);
+      if (data) newEntry.id = String(data.id ?? newEntry.id);
 
       setEntries((current) => [newEntry, ...current]);
       setNote("");
-      setFeedback(
-        demoMode
-          ? "Entry added to the demo case board."
-          : "Diagnosis update shared with the collaborative case thread."
-      );
+      setFeedback("Diagnosis update shared with the collaborative case thread.");
     } catch (error) {
       setFeedback(
         error instanceof Error ? error.message : "Unable to add diagnosis entry."

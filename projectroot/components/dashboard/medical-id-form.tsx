@@ -18,7 +18,6 @@ import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import type { MedicalRecord, ProfileSummary } from "@/types";
 
 interface MedicalIdFormProps {
-  demoMode: boolean;
   latestRecord: MedicalRecord;
   profile: ProfileSummary;
   canEdit: boolean;
@@ -36,7 +35,6 @@ function fromCsv(value: string) {
 }
 
 export function MedicalIdForm({
-  demoMode,
   latestRecord,
   profile,
   canEdit
@@ -78,49 +76,47 @@ export function MedicalIdForm({
     try {
       const supabase = createBrowserSupabaseClient();
 
-      if (supabase && !demoMode) {
-        const profilePayload = {
-          id: profile.id,
-          full_name: fullName,
-          role: profile.role,
-          blood_type: profile.bloodType,
-          emergency_contact: emergencyContact,
-          insurance_provider: insuranceProvider,
-          dob
-        };
-
-        const recordPayload = {
-          recorded_at: new Date().toISOString(),
-          blood_pressure: bloodPressure,
-          heart_rate: Number(heartRate),
-          oxygen_saturation: Number(oxygenSaturation),
-          temperature,
-          height_cm: Number(heightCm),
-          weight_kg: Number(weightKg),
-          allergies: fromCsv(allergies),
-          conditions: fromCsv(conditions),
-          medications: fromCsv(medications)
-        };
-
-        const [profileResult, recordResult] = await Promise.all([
-          supabase.from("profiles").upsert([profilePayload]),
-          supabase.from("medical_records").insert([recordPayload])
-        ]);
-
-        if (profileResult.error || recordResult.error) {
-          throw new Error(
-            profileResult.error?.message ??
-              recordResult.error?.message ??
-              "Unable to save medical record."
-          );
-        }
+      if (!supabase) {
+        throw new Error("Supabase client could not be created.");
       }
 
-      setStatus(
-        demoMode
-          ? "Saved to demo session. Connect Supabase to persist the profile."
-          : "Medical ID updated and latest vitals recorded."
-      );
+      const profilePayload = {
+        id: profile.id,
+        full_name: fullName,
+        role: profile.role,
+        blood_type: profile.bloodType,
+        emergency_contact: emergencyContact,
+        insurance_provider: insuranceProvider,
+        dob
+      };
+
+      const recordPayload = {
+        recorded_at: new Date().toISOString(),
+        blood_pressure: bloodPressure,
+        heart_rate: Number(heartRate),
+        oxygen_saturation: Number(oxygenSaturation),
+        temperature,
+        height_cm: Number(heightCm),
+        weight_kg: Number(weightKg),
+        allergies: fromCsv(allergies),
+        conditions: fromCsv(conditions),
+        medications: fromCsv(medications)
+      };
+
+      const [profileResult, recordResult] = await Promise.all([
+        supabase.from("profiles").upsert([profilePayload]),
+        supabase.from("medical_records").insert([recordPayload])
+      ]);
+
+      if (profileResult.error || recordResult.error) {
+        throw new Error(
+          profileResult.error?.message ??
+            recordResult.error?.message ??
+            "Unable to save medical record."
+        );
+      }
+
+      setStatus("Medical ID updated and latest vitals recorded.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Unable to save medical ID.");
     } finally {

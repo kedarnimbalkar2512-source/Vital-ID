@@ -28,36 +28,10 @@ import {
   getBrowserAccessToken
 } from "@/lib/fastapi";
 import { formatDateTime } from "@/lib/utils";
-import { DEMO_SESSION_TOKEN } from "@/lib/supabase/client";
 
 interface ReplyState {
   [caseId: string]: string;
 }
-
-const demoCases: ApiForumCaseItem[] = [
-  {
-    id: "g-01",
-    doctor_id: "demo-doctor",
-    author_name: "Dr. Rahul Verma",
-    title: "Recurring focal seizures",
-    specialty: "Neurology",
-    description:
-      "Patient 38F presenting with recurring focal seizures unresponsive to standard AEDs. MRI shows subtle cortical dysplasia. Seeking input on surgical candidacy criteria and pre-surgical workup recommendations.",
-    status: "Needs Review",
-    created_at: "2026-04-18T09:00:00.000Z"
-  },
-  {
-    id: "g-02",
-    doctor_id: "demo-peer",
-    author_name: "Dr. Amelia Fernandez",
-    title: "Inflammatory overlap concern",
-    specialty: "Rheumatology",
-    description:
-      "Male 52, ANA positive, joint inflammation, skin rash, elevated CRP. DMARD therapy started but minimal response after 3 months. Overlap syndrome suspected. Seeking differential diagnosis support.",
-    status: "Shared",
-    created_at: "2026-04-17T14:30:00.000Z"
-  }
-];
 
 export function CollaborativeForum() {
   const [showPostForm, setShowPostForm] = useState(false);
@@ -85,10 +59,8 @@ export function CollaborativeForum() {
     setError(null);
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setCases(demoCases);
-        setCurrentDoctorId("demo-doctor");
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
       const [me, casesResponse] = await Promise.all([
@@ -113,12 +85,8 @@ export function CollaborativeForum() {
     setLoadingCommentsFor(caseId);
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setCommentsByCase((current) => ({
-          ...current,
-          [caseId]: []
-        }));
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
       const response = await fetchFastApiJson<{ comments: ApiForumCommentItem[] }>(
@@ -143,31 +111,21 @@ export function CollaborativeForum() {
 
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        const demoCase: ApiForumCaseItem = {
-          id: `demo-${Date.now()}`,
-          doctor_id: currentDoctorId ?? "demo-doctor",
-          author_name: "You",
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
+      }
+
+      const created = await fetchFastApiJson<ApiForumCaseItem>("/api/forum/cases", {
+        method: "POST",
+        accessToken,
+        body: JSON.stringify({
           title: caseTitle,
           specialty: caseSpecialty || "General Medicine",
           description: caseDescription,
-          status: "Shared",
-          created_at: new Date().toISOString()
-        };
-        setCases((current) => [demoCase, ...current]);
-      } else {
-        const created = await fetchFastApiJson<ApiForumCaseItem>("/api/forum/cases", {
-          method: "POST",
-          accessToken,
-          body: JSON.stringify({
-            title: caseTitle,
-            specialty: caseSpecialty || "General Medicine",
-            description: caseDescription,
-            status: "Shared"
-          })
-        });
-        setCases((current) => [created, ...current]);
-      }
+          status: "Shared"
+        })
+      });
+      setCases((current) => [created, ...current]);
 
       setCaseTitle("");
       setCaseSpecialty("");
@@ -188,33 +146,22 @@ export function CollaborativeForum() {
 
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        const newComment: ApiForumCommentItem = {
-          id: `demo-comment-${Date.now()}`,
-          case_id: caseId,
-          doctor_id: currentDoctorId ?? "demo-doctor",
-          author_name: "You",
-          comment: reply,
-          created_at: new Date().toISOString()
-        };
-        setCommentsByCase((current) => ({
-          ...current,
-          [caseId]: [...(current[caseId] ?? []), newComment]
-        }));
-      } else {
-        const created = await fetchFastApiJson<ApiForumCommentItem>(
-          `/api/forum/cases/${encodeURIComponent(caseId)}/comments`,
-          {
-            method: "POST",
-            accessToken,
-            body: JSON.stringify({ comment: reply })
-          }
-        );
-        setCommentsByCase((current) => ({
-          ...current,
-          [caseId]: [...(current[caseId] ?? []), created]
-        }));
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
+
+      const created = await fetchFastApiJson<ApiForumCommentItem>(
+        `/api/forum/cases/${encodeURIComponent(caseId)}/comments`,
+        {
+          method: "POST",
+          accessToken,
+          body: JSON.stringify({ comment: reply })
+        }
+      );
+      setCommentsByCase((current) => ({
+        ...current,
+        [caseId]: [...(current[caseId] ?? []), created]
+      }));
 
       setSavedStatus("Your solution has been shared with the case thread.");
       setReplies((current) => ({ ...current, [caseId]: "" }));

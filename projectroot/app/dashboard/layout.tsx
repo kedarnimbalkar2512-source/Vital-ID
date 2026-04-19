@@ -9,7 +9,6 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
     <div className="page-shell relative">
       <div className="relative z-10 min-h-screen lg:flex">
         <DashboardSidebar
-          demoMode={data.demoMode}
           profile={data.profile}
           viewerRole={data.viewer.role}
           licenseNumber={data.viewer.licenseNumber}

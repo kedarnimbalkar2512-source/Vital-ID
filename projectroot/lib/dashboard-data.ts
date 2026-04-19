@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 import {
   type ApiMeResponse,
@@ -7,87 +8,137 @@ import {
   fetchFastApiJson,
   mapPatientResponseToDashboardData
 } from "@/lib/fastapi";
-import { mockDashboardData } from "@/lib/mock-data";
 import {
   AUTH_COOKIE_NAME,
   AUTH_LICENSE_COOKIE_NAME,
   AUTH_LICENSE_VERIFIED_COOKIE_NAME,
   AUTH_ROLE_COOKIE_NAME,
-  DEMO_SESSION_TOKEN,
-  hasSupabaseEnv,
   isSessionRole
 } from "@/lib/supabase/client";
-import type { DashboardData } from "@/types";
+import type { DashboardData, FieldPermissions, ViewerContext } from "@/types";
+
+const doctorFieldPermissions: FieldPermissions = {
+  showAllergies: true,
+  showMedications: true,
+  showConditions: true,
+  showVitals: true,
+  showMedicalHistory: true,
+  showTreatmentHistory: true,
+  showPsychologicalInfo: true,
+  showEmergencyContact: true,
+  showInsurance: true
+};
+
+async function resolveCurrentSession(
+  accessToken: string,
+  requestedRole: "doctor" | "patient"
+): Promise<ApiMeResponse> {
+  try {
+    return await fetchFastApiJson<ApiMeResponse>("/api/me", {
+      accessToken
+    });
+  } catch {
+    try {
+      return await fetchFastApiJson<ApiMeResponse>("/api/session/bootstrap", {
+        method: "POST",
+        accessToken,
+        body: JSON.stringify({
+          role: requestedRole
+        })
+      });
+    } catch {
+      redirect("/login");
+    }
+  }
+}
+
+function buildViewer(
+  role: "doctor" | "patient",
+  licenseNumber: string | null,
+  licenseVerified: boolean
+): ViewerContext {
+  return {
+    role,
+    canViewSensitive: role === "doctor",
+    licenseNumber: role === "doctor" ? licenseNumber : null,
+    licenseVerified: role === "doctor" ? licenseVerified : false
+  };
+}
+
+function buildDoctorDashboardData(me: ApiMeResponse, viewer: ViewerContext): DashboardData {
+  return {
+    viewer,
+    profile: {
+      id: me.profile_id,
+      fullName: me.name,
+      role: "Doctor",
+      bloodType: "",
+      emergencyContact: "",
+      insuranceProvider: "",
+      dob: ""
+    },
+    consultations: [],
+    credentials: [],
+    diagnoses: [],
+    medicalRecords: [],
+    treatmentHistory: [],
+    medicalHistory: [],
+    fieldPermissions: doctorFieldPermissions,
+    alerts: []
+  };
+}
 
 export async function getDashboardData(): Promise<DashboardData> {
   const cookieStore = await cookies();
   const accessToken = cookieStore.get(AUTH_COOKIE_NAME)?.value;
   const roleValue = cookieStore.get(AUTH_ROLE_COOKIE_NAME)?.value;
-  const viewerRole = isSessionRole(roleValue) ? roleValue : "patient";
-  const viewer = {
-    role: viewerRole,
-    canViewSensitive: viewerRole === "doctor",
-    licenseNumber: cookieStore.get(AUTH_LICENSE_COOKIE_NAME)?.value ?? null,
-    licenseVerified: cookieStore.get(AUTH_LICENSE_VERIFIED_COOKIE_NAME)?.value === "true"
-  };
+  const requestedRole = isSessionRole(roleValue) ? roleValue : null;
+  const licenseNumber = cookieStore.get(AUTH_LICENSE_COOKIE_NAME)?.value ?? null;
+  const licenseVerified =
+    cookieStore.get(AUTH_LICENSE_VERIFIED_COOKIE_NAME)?.value === "true";
 
-  if (!hasSupabaseEnv() || !accessToken || accessToken === DEMO_SESSION_TOKEN) {
-    return { ...mockDashboardData, viewer };
+  if (!accessToken || !requestedRole) {
+    redirect("/login");
   }
 
-  try {
-    if (viewerRole === "patient") {
-      const data = await fetchFastApiJson<ApiPatientDashboardResponse>("/api/dashboard/patient", {
-        accessToken
-      });
-      return mapPatientResponseToDashboardData(data, viewer);
-    }
-
-    const me = await fetchFastApiJson<ApiMeResponse>("/api/me", {
-      accessToken
-    });
-
-    return {
-      ...mockDashboardData,
-      demoMode: false,
-      viewer,
-      profile: {
-        ...mockDashboardData.profile,
-        id: me.profile_id,
-        fullName: me.name,
-        role: "Doctor"
-      },
-      diagnoses: [],
-      consultations: [],
-      alerts: []
-    };
-  } catch {
-    return { ...mockDashboardData, viewer };
+  if (requestedRole === "doctor" && !licenseVerified) {
+    redirect("/login");
   }
+
+  const me = await resolveCurrentSession(accessToken, requestedRole);
+  const viewer = buildViewer(me.role, licenseNumber, licenseVerified);
+
+  if (me.role === "doctor") {
+    return buildDoctorDashboardData(me, viewer);
+  }
+
+  const data = await fetchFastApiJson<ApiPatientDashboardResponse>("/api/dashboard/patient", {
+    accessToken
+  });
+  return mapPatientResponseToDashboardData(data, viewer);
 }
 
 export async function getPatientIdentityData(): Promise<DashboardData> {
   const cookieStore = await cookies();
   const accessToken = cookieStore.get(AUTH_COOKIE_NAME)?.value;
   const roleValue = cookieStore.get(AUTH_ROLE_COOKIE_NAME)?.value;
-  const viewerRole = isSessionRole(roleValue) ? roleValue : "patient";
-  const viewer = {
-    role: viewerRole,
-    canViewSensitive: viewerRole === "doctor",
-    licenseNumber: cookieStore.get(AUTH_LICENSE_COOKIE_NAME)?.value ?? null,
-    licenseVerified: cookieStore.get(AUTH_LICENSE_VERIFIED_COOKIE_NAME)?.value === "true"
-  };
+  const requestedRole = isSessionRole(roleValue) ? roleValue : null;
+  const licenseNumber = cookieStore.get(AUTH_LICENSE_COOKIE_NAME)?.value ?? null;
+  const licenseVerified =
+    cookieStore.get(AUTH_LICENSE_VERIFIED_COOKIE_NAME)?.value === "true";
 
-  if (!hasSupabaseEnv() || !accessToken || accessToken === DEMO_SESSION_TOKEN) {
-    return { ...mockDashboardData, viewer };
+  if (!accessToken || !requestedRole) {
+    redirect("/login");
   }
 
-  try {
-    const data = await fetchFastApiJson<ApiPatientIdentityResponse>("/api/patients/me/identity", {
-      accessToken
-    });
-    return mapPatientResponseToDashboardData(data, viewer);
-  } catch {
-    return { ...mockDashboardData, viewer };
+  const me = await resolveCurrentSession(accessToken, requestedRole);
+  if (me.role !== "patient") {
+    redirect("/dashboard");
   }
+
+  const viewer = buildViewer(me.role, licenseNumber, licenseVerified);
+  const data = await fetchFastApiJson<ApiPatientIdentityResponse>("/api/patients/me/identity", {
+    accessToken
+  });
+  return mapPatientResponseToDashboardData(data, viewer);
 }

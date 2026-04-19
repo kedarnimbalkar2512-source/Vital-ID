@@ -318,7 +318,6 @@ export function mapPatientResponseToDashboardData(
   viewer: ViewerContext
 ): DashboardData {
   return {
-    demoMode: false,
     viewer,
     profile: mapProfileSummary(response.profile),
     consultations: response.consultations.map(mapConsultation),

@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   UserRound
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -22,12 +21,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { type ApiMeResponse, fetchFastApiJson } from "@/lib/fastapi";
 import {
   AUTH_COOKIE_NAME,
   AUTH_LICENSE_COOKIE_NAME,
   AUTH_LICENSE_VERIFIED_COOKIE_NAME,
   AUTH_ROLE_COOKIE_NAME,
-  DEMO_SESSION_TOKEN,
   createBrowserSupabaseClient,
   hasSupabaseEnv
 } from "@/lib/supabase/client";
@@ -65,13 +64,12 @@ function setSessionCookies({
 }
 
 export function LoginForm() {
-  const router = useRouter();
   const [mode, setMode] = useState<SessionRole>("patient");
-  const [patientEmail, setPatientEmail] = useState("patient@vitalid.demo");
-  const [patientPassword, setPatientPassword] = useState("demo-access");
-  const [doctorEmail, setDoctorEmail] = useState("doctor@vitalid.demo");
-  const [doctorPassword, setDoctorPassword] = useState("demo-access");
-  const [licenseNumber, setLicenseNumber] = useState("MED-20458");
+  const [patientEmail, setPatientEmail] = useState("");
+  const [patientPassword, setPatientPassword] = useState("");
+  const [doctorEmail, setDoctorEmail] = useState("");
+  const [doctorPassword, setDoctorPassword] = useState("");
+  const [licenseNumber, setLicenseNumber] = useState("");
   const [verifiedLicenseNumber, setVerifiedLicenseNumber] =
     useState<string | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<string | null>(null);
@@ -111,11 +109,7 @@ export function LoginForm() {
 
       await new Promise((resolve) => window.setTimeout(resolve, 500));
       setVerifiedLicenseNumber(normalizedLicense);
-      setLicenseStatus(
-        hasSupabaseEnv()
-          ? "Licence number verified. Doctor access is unlocked."
-          : "Demo licence verification complete."
-      );
+      setLicenseStatus("Licence number verified. Doctor access is unlocked.");
     } catch (error) {
       setVerifiedLicenseNumber(null);
       setLicenseStatus(
@@ -140,15 +134,7 @@ export function LoginForm() {
       }
 
       if (!hasSupabaseEnv()) {
-        setSessionCookies({
-          accessToken: DEMO_SESSION_TOKEN,
-          role: mode,
-          licenseNumber: isDoctorMode ? normalizedLicense : null,
-          licenseVerified: isDoctorMode
-        });
-        router.push("/dashboard");
-        router.refresh();
-        return;
+        throw new Error("Supabase environment variables are missing in the frontend app.");
       }
 
       const supabase = createBrowserSupabaseClient();
@@ -166,14 +152,23 @@ export function LoginForm() {
         throw new Error(error?.message ?? "Unable to sign in.");
       }
 
+      const sessionInfo = await fetchFastApiJson<ApiMeResponse>("/api/session/bootstrap", {
+        method: "POST",
+        accessToken: data.session.access_token,
+        body: JSON.stringify({
+          role: mode
+        })
+      });
+      const resolvedRole = sessionInfo.role;
+      const isResolvedDoctor = resolvedRole === "doctor";
+
       setSessionCookies({
         accessToken: data.session.access_token,
-        role: mode,
-        licenseNumber: isDoctorMode ? normalizedLicense : null,
-        licenseVerified: isDoctorMode
+        role: resolvedRole,
+        licenseNumber: isResolvedDoctor ? normalizedLicense : null,
+        licenseVerified: isResolvedDoctor && isLicenseVerified
       });
-      router.push("/dashboard");
-      router.refresh();
+      window.location.assign("/dashboard");
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Authentication failed."
@@ -191,7 +186,7 @@ export function LoginForm() {
             <ShieldCheck className="h-6 w-6" />
           </div>
           <span className="data-pill">
-            {hasSupabaseEnv() ? "Live auth enabled" : "Demo auth enabled"}
+            {hasSupabaseEnv() ? "Supabase auth active" : "Supabase not configured"}
           </span>
         </div>
         <div>

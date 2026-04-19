@@ -40,14 +40,13 @@ const doctorNav = [
 ];
 
 interface DashboardSidebarProps {
-  demoMode: boolean;
   profile: ProfileSummary;
   viewerRole: SessionRole;
   licenseNumber: string | null;
   licenseVerified: boolean;
 }
 
-export function DashboardSidebar({ demoMode, profile, viewerRole, licenseNumber, licenseVerified }: DashboardSidebarProps) {
+export function DashboardSidebar({ profile, viewerRole, licenseNumber, licenseVerified }: DashboardSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -154,12 +153,6 @@ export function DashboardSidebar({ demoMode, profile, viewerRole, licenseNumber,
           </div>
         )}
 
-        {demoMode && (
-          <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2">
-            <p className="text-[10px] font-semibold text-amber-400 uppercase tracking-wide">Demo mode</p>
-            <p className="text-[10px] text-amber-300/70 mt-0.5">Connect Supabase for live data</p>
-          </div>
-        )}
       </div>
 
       {/* Navigation */}

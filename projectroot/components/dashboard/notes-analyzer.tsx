@@ -14,37 +14,9 @@ import {
   fetchFastApiJson,
   getBrowserAccessToken
 } from "@/lib/fastapi";
-import { DEMO_SESSION_TOKEN } from "@/lib/supabase/client";
 
 interface NotesAnalyzerProps {
   selectedPatient: PatientLookupData | null;
-}
-
-function buildDemoAnalysis(notes: string, patientName?: string): ApiNotesAnalyzeResponse {
-  const normalized = notes.toLowerCase();
-  const symptoms = ["headache", "dizziness", "fatigue", "cough"].filter((item) =>
-    normalized.includes(item)
-  );
-  const conditions = normalized.includes("bp") || normalized.includes("pressure")
-    ? ["Blood pressure concern"]
-    : ["General clinical review recommended"];
-
-  return {
-    symptoms: symptoms.length > 0 ? symptoms : ["No obvious symptom keywords detected"],
-    possible_conditions: conditions,
-    suggested_next_steps: [
-      "Review the note alongside the latest vitals.",
-      patientName
-        ? `Reconcile the note against ${patientName}'s current chart.`
-        : "Reconcile the note against the patient's current chart.",
-      "Escalate if symptoms worsen or repeat."
-    ],
-    severity: normalized.includes("chest pain") || normalized.includes("shortness of breath")
-      ? "high"
-      : normalized.includes("bp") || normalized.includes("dizziness")
-        ? "medium"
-        : "low"
-  };
 }
 
 export function NotesAnalyzer({ selectedPatient }: NotesAnalyzerProps) {
@@ -67,9 +39,8 @@ export function NotesAnalyzer({ selectedPatient }: NotesAnalyzerProps) {
 
     try {
       const accessToken = getBrowserAccessToken();
-      if (!accessToken || accessToken === DEMO_SESSION_TOKEN) {
-        setResult(buildDemoAnalysis(notes, selectedPatient.profile.fullName));
-        return;
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
       }
 
       const data = await fetchFastApiJson<ApiNotesAnalyzeResponse>("/api/notes/analyze", {

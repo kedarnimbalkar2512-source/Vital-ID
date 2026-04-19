@@ -1,7 +1,6 @@
 import type { DashboardData } from "@/types";
 
 export const mockDashboardData: DashboardData = {
-  demoMode: true,
   viewer: {
     role: "patient",
     canViewSensitive: false,

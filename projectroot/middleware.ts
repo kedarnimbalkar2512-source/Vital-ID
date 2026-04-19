@@ -5,7 +5,6 @@ import {
   AUTH_LICENSE_COOKIE_NAME,
   AUTH_LICENSE_VERIFIED_COOKIE_NAME,
   AUTH_ROLE_COOKIE_NAME,
-  DEMO_SESSION_TOKEN,
   createServerSupabaseClient,
   hasSupabaseEnv,
   isSessionRole
@@ -30,10 +29,6 @@ export async function middleware(request: NextRequest) {
   }
 
   if (!hasSupabaseEnv()) {
-    if (accessToken === DEMO_SESSION_TOKEN) {
-      return NextResponse.next();
-    }
-
     return NextResponse.redirect(new URL("/login", request.url));
   }
 

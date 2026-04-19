@@ -101,7 +101,6 @@ export interface Alert {
 }
 
 export interface DashboardData {
-  demoMode: boolean;
   viewer: ViewerContext;
   profile: ProfileSummary;
   consultations: Consultation[];
