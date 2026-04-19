@@ -1,10 +1,28 @@
-import { getDashboardData } from "@/lib/dashboard-data";
-import { redirect } from "next/navigation";
 import { CollaborativeForum } from "@/components/dashboard/collaborative-forum";
+import { getDashboardData } from "@/lib/dashboard-data";
+import { type ApiForumCaseItem, type ApiForumCasesResponse, fetchFastApiJson } from "@/lib/fastapi";
+import { AUTH_COOKIE_NAME } from "@/lib/supabase/client";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 
 export default async function DiagnosisPage() {
   const data = await getDashboardData();
   if (data.viewer.role !== "doctor") redirect("/dashboard");
+
+  const cookieStore = await cookies();
+  const accessToken = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+  let initialCases: ApiForumCaseItem[] = [];
+
+  if (accessToken) {
+    try {
+      const response = await fetchFastApiJson<ApiForumCasesResponse>("/api/forum/cases", {
+        accessToken
+      });
+      initialCases = response.cases;
+    } catch {
+      initialCases = [];
+    }
+  }
 
   return (
     <>
@@ -15,7 +33,7 @@ export default async function DiagnosisPage() {
           Post difficult cases for the global doctor community to review. Browse open cases and share your expertise with fellow clinicians worldwide.
         </p>
       </div>
-      <CollaborativeForum />
+      <CollaborativeForum initialCases={initialCases} currentProfileId={data.profile.id} />
     </>
   );
 }

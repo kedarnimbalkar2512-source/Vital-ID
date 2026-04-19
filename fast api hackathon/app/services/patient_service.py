@@ -17,6 +17,8 @@ from app.schemas.ai import RiskItem, StoredAIInsightItem
 from app.schemas.alerts import AlertItem
 from app.schemas.patient import (
     ConsultationItem,
+    DoctorDiagnosisCreateRequest,
+    DoctorTreatmentCreateRequest,
     FieldPermissions,
     MedicalHistoryItem,
     MedicalRecordItem,
@@ -24,7 +26,9 @@ from app.schemas.patient import (
     PatientFullProfileResponse,
     PatientIdentityResponse,
     PatientIdentityUpdateRequest,
+    PatientMedicalHistoryCreateRequest,
     PatientProfileItem,
+    PatientTreatmentHistoryCreateRequest,
     TreatmentHistoryItem,
 )
 
@@ -62,24 +66,26 @@ class PatientService:
             patient_id=patient_id,
             data_client=data_client,
         )
-        bundle = await self._load_patient_bundle(patient=patient, data_client=data_client)
-        doctor_names = await self._load_doctor_names(bundle=bundle, data_client=data_client)
+        return await self._build_full_profile_response(
+            patient=patient,
+            data_client=data_client,
+        )
 
-        return PatientFullProfileResponse(
-            patient=self._shape_profile(patient=bundle["patient"], profile=bundle["profile"]),
-            medical_records=[self._shape_record(row) for row in bundle["medical_records"]],
-            alerts=[self._shape_alert(row) for row in bundle["alerts"]],
-            ai_insights=[self._shape_insight(row) for row in bundle["ai_insights"]],
-            consultations=[
-                self._shape_consultation(row, doctor_names)
-                for row in bundle["consultations"]
-            ],
-            treatment_history=[
-                self._shape_treatment(row, doctor_names)
-                for row in bundle["treatment_history"]
-            ],
-            medical_history=[self._shape_history(row) for row in bundle["medical_history"]],
-            field_permissions=self._shape_permissions(bundle["visibility"]),
+    async def get_full_profile_by_identifier(
+        self,
+        *,
+        current_user: CurrentUser,
+        identifier: str,
+        data_client: SupabaseDataClient,
+    ) -> PatientFullProfileResponse:
+        patient = await self._resolve_patient_by_identifier(
+            current_user=current_user,
+            identifier=identifier,
+            data_client=data_client,
+        )
+        return await self._build_full_profile_response(
+            patient=patient,
+            data_client=data_client,
         )
 
     async def get_my_identity(
@@ -104,25 +110,9 @@ class PatientService:
                 detail="Patient record was not found.",
             )
 
-        bundle = await self._load_patient_bundle(patient=patient, data_client=data_client)
-        doctor_names = await self._load_doctor_names(bundle=bundle, data_client=data_client)
-
-        return PatientIdentityResponse(
-            profile=self._shape_profile(patient=bundle["patient"], profile=bundle["profile"]),
-            consultations=[
-                self._shape_consultation(row, doctor_names)
-                for row in bundle["consultations"]
-            ],
-            medical_records=[self._shape_record(row) for row in bundle["medical_records"]],
-            treatment_history=[
-                self._shape_treatment(row, doctor_names)
-                for row in bundle["treatment_history"]
-            ],
-            medical_history=[self._shape_history(row) for row in bundle["medical_history"]],
-            field_permissions=self._shape_permissions(bundle["visibility"]),
-            alerts=[self._shape_alert(row) for row in bundle["alerts"]],
-            psychological_info=bundle["visibility"].get("psychological_info") if bundle["visibility"] else None,
-            ai_insights=[self._shape_insight(row) for row in bundle["ai_insights"]],
+        return await self._build_identity_response(
+            patient=patient,
+            data_client=data_client,
         )
 
     async def get_patient_dashboard(
@@ -195,7 +185,7 @@ class PatientService:
             key: value
             for key, value in {
                 "patient_id": current_user.patient_id,
-                "doctor_id": current_user.profile_id,
+                "doctor_id": current_user.profile_id if current_user.role == UserRole.DOCTOR else None,
                 "diagnosis": payload.diagnosis,
                 "prescription": payload.prescription,
                 "notes": payload.notes,
@@ -209,12 +199,157 @@ class PatientService:
             }.items()
             if value is not None
         }
-        if len(record_payload) > 3:
+        if len(record_payload) > 2:
             await self.patient_repository.create_medical_record(
                 data_client=data_client,
                 payload=record_payload,
             )
 
+        return await self.get_my_identity(current_user=current_user, data_client=data_client)
+
+    async def create_doctor_diagnosis(
+        self,
+        *,
+        current_user: CurrentUser,
+        patient_id: str,
+        payload: DoctorDiagnosisCreateRequest,
+        data_client: SupabaseDataClient,
+    ) -> PatientFullProfileResponse:
+        patient = await self._resolve_patient_for_request(
+            current_user=current_user,
+            patient_id=patient_id,
+            data_client=data_client,
+        )
+        await self.patient_repository.create_medical_record(
+            data_client=data_client,
+            payload={
+                "patient_id": patient["id"],
+                "doctor_id": current_user.profile_id,
+                "diagnosis": payload.diagnosis,
+                "notes": payload.notes or payload.diagnosis,
+                "prescription": payload.prescription,
+                "medications": payload.medications or None,
+                "visit_date": payload.visit_date,
+            },
+        )
+        return await self._build_full_profile_response(patient=patient, data_client=data_client)
+
+    async def create_doctor_treatment(
+        self,
+        *,
+        current_user: CurrentUser,
+        patient_id: str,
+        payload: DoctorTreatmentCreateRequest,
+        data_client: SupabaseDataClient,
+    ) -> PatientFullProfileResponse:
+        patient = await self._resolve_patient_for_request(
+            current_user=current_user,
+            patient_id=patient_id,
+            data_client=data_client,
+        )
+        await self.treatment_repository.create_for_patient(
+            data_client=data_client,
+            payload={
+                "patient_id": patient["id"],
+                "doctor_id": current_user.profile_id,
+                "specialty": payload.specialty,
+                "diagnosis": payload.diagnosis,
+                "treatment": payload.treatment,
+                "notes": payload.notes,
+                "follow_up_date": payload.follow_up_date,
+                "added_by": UserRole.DOCTOR.value,
+            },
+        )
+        return await self._build_full_profile_response(patient=patient, data_client=data_client)
+
+    async def create_patient_treatment_history(
+        self,
+        *,
+        current_user: CurrentUser,
+        payload: PatientTreatmentHistoryCreateRequest,
+        data_client: SupabaseDataClient,
+    ) -> PatientIdentityResponse:
+        self._ensure_patient_self_access(current_user=current_user)
+        await self.treatment_repository.create_for_patient(
+            data_client=data_client,
+            payload={
+                "patient_id": current_user.patient_id,
+                "doctor_id": None,
+                "doctor_name": payload.doctor_name,
+                "specialty": payload.specialty,
+                "diagnosis": payload.diagnosis,
+                "treatment": payload.treatment,
+                "notes": payload.notes,
+                "follow_up_date": payload.follow_up_date,
+                "created_at": payload.date,
+                "added_by": UserRole.PATIENT.value,
+            },
+        )
+        return await self.get_my_identity(current_user=current_user, data_client=data_client)
+
+    async def delete_patient_treatment_history(
+        self,
+        *,
+        current_user: CurrentUser,
+        treatment_id: str,
+        data_client: SupabaseDataClient,
+    ) -> PatientIdentityResponse:
+        self._ensure_patient_self_access(current_user=current_user)
+        deleted = await self.treatment_repository.delete_for_patient(
+            data_client=data_client,
+            treatment_id=treatment_id,
+            patient_id=current_user.patient_id or "",
+            added_by=UserRole.PATIENT.value,
+        )
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Treatment history item was not found.",
+            )
+        return await self.get_my_identity(current_user=current_user, data_client=data_client)
+
+    async def create_patient_medical_history(
+        self,
+        *,
+        current_user: CurrentUser,
+        payload: PatientMedicalHistoryCreateRequest,
+        data_client: SupabaseDataClient,
+    ) -> PatientIdentityResponse:
+        self._ensure_patient_self_access(current_user=current_user)
+        await self.medical_history_repository.create_for_patient(
+            data_client=data_client,
+            payload={
+                "patient_id": current_user.patient_id,
+                "event_type": payload.event_type,
+                "title": payload.title,
+                "description": payload.description,
+                "facility": payload.facility,
+                "doctor_name": payload.doctor_name,
+                "event_date": payload.event_date,
+                "added_by": UserRole.PATIENT.value,
+            },
+        )
+        return await self.get_my_identity(current_user=current_user, data_client=data_client)
+
+    async def delete_patient_medical_history(
+        self,
+        *,
+        current_user: CurrentUser,
+        history_id: str,
+        data_client: SupabaseDataClient,
+    ) -> PatientIdentityResponse:
+        self._ensure_patient_self_access(current_user=current_user)
+        deleted = await self.medical_history_repository.delete_for_patient(
+            data_client=data_client,
+            history_id=history_id,
+            patient_id=current_user.patient_id or "",
+            added_by=UserRole.PATIENT.value,
+        )
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Medical history item was not found.",
+            )
         return await self.get_my_identity(current_user=current_user, data_client=data_client)
 
     async def load_patient_bundle(
@@ -230,9 +365,61 @@ class PatientService:
             data_client=data_client,
         )
         bundle = await self._load_patient_bundle(patient=patient, data_client=data_client)
-        # The AI layer expects a stable bundle shape.
         bundle["prescriptions"] = []
         return bundle
+
+    async def _build_full_profile_response(
+        self,
+        *,
+        patient: dict[str, Any],
+        data_client: SupabaseDataClient,
+    ) -> PatientFullProfileResponse:
+        bundle = await self._load_patient_bundle(patient=patient, data_client=data_client)
+        doctor_names = await self._load_doctor_names(bundle=bundle, data_client=data_client)
+
+        return PatientFullProfileResponse(
+            patient=self._shape_profile(patient=bundle["patient"], profile=bundle["profile"]),
+            medical_records=[self._shape_record(row) for row in bundle["medical_records"]],
+            alerts=[self._shape_alert(row) for row in bundle["alerts"]],
+            ai_insights=[self._shape_insight(row) for row in bundle["ai_insights"]],
+            consultations=[
+                self._shape_consultation(row, doctor_names)
+                for row in bundle["consultations"]
+            ],
+            treatment_history=[
+                self._shape_treatment(row, doctor_names)
+                for row in bundle["treatment_history"]
+            ],
+            medical_history=[self._shape_history(row) for row in bundle["medical_history"]],
+            field_permissions=self._shape_permissions(bundle["visibility"]),
+        )
+
+    async def _build_identity_response(
+        self,
+        *,
+        patient: dict[str, Any],
+        data_client: SupabaseDataClient,
+    ) -> PatientIdentityResponse:
+        bundle = await self._load_patient_bundle(patient=patient, data_client=data_client)
+        doctor_names = await self._load_doctor_names(bundle=bundle, data_client=data_client)
+
+        return PatientIdentityResponse(
+            profile=self._shape_profile(patient=bundle["patient"], profile=bundle["profile"]),
+            consultations=[
+                self._shape_consultation(row, doctor_names)
+                for row in bundle["consultations"]
+            ],
+            medical_records=[self._shape_record(row) for row in bundle["medical_records"]],
+            treatment_history=[
+                self._shape_treatment(row, doctor_names)
+                for row in bundle["treatment_history"]
+            ],
+            medical_history=[self._shape_history(row) for row in bundle["medical_history"]],
+            field_permissions=self._shape_permissions(bundle["visibility"]),
+            alerts=[self._shape_alert(row) for row in bundle["alerts"]],
+            psychological_info=bundle["visibility"].get("psychological_info") if bundle["visibility"] else None,
+            ai_insights=[self._shape_insight(row) for row in bundle["ai_insights"]],
+        )
 
     async def _resolve_patient_for_request(
         self,
@@ -255,6 +442,35 @@ class PatientService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Patient record was not found.",
+            )
+        return patient
+
+    async def _resolve_patient_by_identifier(
+        self,
+        *,
+        current_user: CurrentUser,
+        identifier: str,
+        data_client: SupabaseDataClient,
+    ) -> dict[str, Any]:
+        normalized_identifier = identifier.strip()
+        patient = await self.patient_repository.get_patient_by_vital_id(
+            data_client=data_client,
+            vital_id=normalized_identifier.upper(),
+        )
+        if not patient:
+            patient = await self.patient_repository.get_patient_by_id(
+                data_client=data_client,
+                patient_id=normalized_identifier,
+            )
+        if not patient:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Patient record was not found.",
+            )
+        if current_user.role == UserRole.PATIENT and current_user.patient_id != patient.get("id"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Patients can only access their own record.",
             )
         return patient
 
@@ -365,6 +581,7 @@ class PatientService:
         return PatientProfileItem(
             id=str(patient["id"]),
             user_id=patient.get("user_id") or patient.get("id"),
+            vital_id=patient.get("vital_id"),
             full_name=profile.get("full_name") or "Unknown patient",
             role=(profile.get("role") or "patient").title(),
             age=patient.get("age"),
@@ -404,14 +621,14 @@ class PatientService:
 
     def _shape_alert(self, row: dict[str, Any]) -> AlertItem:
         severity = (row.get("priority") or row.get("severity") or "low").lower()
-        status = row.get("status") or ("read" if row.get("is_read") else "unread")
+        status_value = row.get("status") or ("read" if row.get("is_read") else "unread")
         return AlertItem(
             id=str(row["id"]),
             patient_id=row.get("patient_id"),
             title=row.get("title") or "Alert",
             message=row.get("description") or row.get("message") or "",
             severity=severity,
-            status=status,
+            status=status_value,
             created_at=row.get("created_at"),
             is_read=row.get("is_read"),
         )
@@ -468,6 +685,7 @@ class PatientService:
             notes=row.get("notes"),
             follow_up_date=row.get("follow_up_date"),
             created_at=row.get("created_at"),
+            added_by=row.get("added_by"),
         )
 
     def _shape_history(self, row: dict[str, Any]) -> MedicalHistoryItem:
@@ -480,6 +698,7 @@ class PatientService:
             doctor_name=row.get("doctor_name"),
             event_date=row.get("event_date"),
             created_at=row.get("created_at"),
+            added_by=row.get("added_by"),
         )
 
     def _shape_permissions(self, row: dict[str, Any] | None) -> FieldPermissions:
@@ -506,3 +725,10 @@ class PatientService:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
         return [str(value)]
+
+    def _ensure_patient_self_access(self, *, current_user: CurrentUser) -> None:
+        if current_user.role != UserRole.PATIENT or not current_user.patient_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only patients can update their own history.",
+            )

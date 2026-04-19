@@ -59,7 +59,7 @@ export function DashboardSidebar({ profile, viewerRole, licenseNumber, licenseVe
     bloodType: profile.bloodType,
     dob: profile.dob,
     emergencyContact: profile.emergencyContact,
-    vitalId: profile.id
+    vitalId: profile.vitalId
   });
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);

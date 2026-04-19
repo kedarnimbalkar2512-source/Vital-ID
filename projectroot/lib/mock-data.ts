@@ -9,6 +9,7 @@ export const mockDashboardData: DashboardData = {
   },
   profile: {
     id: "profile-demo-01",
+    vitalId: "VID-DEMO01",
     fullName: "Anika Sharma",
     role: "Patient",
     bloodType: "O+",

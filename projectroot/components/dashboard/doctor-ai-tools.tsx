@@ -16,11 +16,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  type ApiPatientFullProfileResponse,
   type PatientLookupData,
-  fetchFastApiJson,
   getBrowserAccessToken,
-  mapApiPatientFullProfileToLookup
+  lookupPatientByIdentifier
 } from "@/lib/fastapi";
 
 export function DoctorAiTools() {
@@ -44,14 +42,8 @@ export function DoctorAiTools() {
         throw new Error("Your session expired. Please sign in again.");
       }
 
-      const data = await fetchFastApiJson<ApiPatientFullProfileResponse>(
-        `/api/patients/${encodeURIComponent(patientId.trim())}/full-profile`,
-        {
-          accessToken
-        }
-      );
-
-      setSelectedPatient(mapApiPatientFullProfileToLookup(data));
+      const data = await lookupPatientByIdentifier(patientId.trim(), accessToken);
+      setSelectedPatient(data);
     } catch (caughtError) {
       setSelectedPatient(null);
       setError(

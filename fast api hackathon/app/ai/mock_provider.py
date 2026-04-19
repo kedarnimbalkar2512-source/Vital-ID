@@ -4,6 +4,11 @@ from typing import Any
 
 from app.schemas.ai import AnalyzePatientResponse, RiskItem, UrgencyLevel
 from app.schemas.diagnosis import SimilarCaseItem, SimilarCasesResponse
+from app.schemas.forum import (
+    ForumCaseMatchResponse,
+    ForumMatchDoctorItem,
+    ForumMatchSimilarCaseItem,
+)
 from app.schemas.notes import NotesAnalyzeResponse
 from app.schemas.patterns import PatternDetectResponse, RiskFlag
 from app.utils.datetime import utc_now_iso
@@ -259,6 +264,85 @@ class MockClinicalAIProvider:
                 "Compare current history against previous treatment response.",
                 "Escalate to specialty review if clinical uncertainty persists.",
             ],
+        )
+
+    async def match_forum_case(
+        self,
+        *,
+        title: str,
+        specialty: str | None,
+        description: str,
+    ) -> ForumCaseMatchResponse:
+        resolved_specialty = specialty or "General Medicine"
+        title_slug = re.sub(r"[^A-Za-z0-9]+", "-", title.upper()).strip("-")[:10] or "CASE"
+        summary = f"{title} {description}".lower()
+
+        doctor_specialties = [
+            resolved_specialty,
+            "Internal Medicine",
+            "Radiology" if "scan" in summary or "mri" in summary else "Critical Care",
+        ]
+        doctors = [
+            ForumMatchDoctorItem(
+                name=name,
+                specialty=doctor_specialties[index],
+                hospital=hospital,
+                country=country,
+                reason=reason,
+            )
+            for index, (name, hospital, country, reason) in enumerate(
+                [
+                    (
+                        "Dr. Aisha Raman",
+                        "Global Care Institute",
+                        "India",
+                        "Has experience coordinating multidisciplinary reviews for complex presentations.",
+                    ),
+                    (
+                        "Dr. Daniel Brooks",
+                        "North Harbor Medical Center",
+                        "United States",
+                        "Frequently manages atypical or unresolved diagnostic workups in shared care settings.",
+                    ),
+                    (
+                        "Dr. Sofia Mbaye",
+                        "Lakeside University Hospital",
+                        "South Africa",
+                        "Well-suited for cross-specialty case review and escalation planning.",
+                    ),
+                ]
+            )
+        ]
+
+        similar_cases = [
+            ForumMatchSimilarCaseItem(
+                case_id=f"CASE-{title_slug}-{index + 1}",
+                title=f"{resolved_specialty} case review #{index + 1}",
+                specialty=resolved_specialty,
+                description=f"Similar workup signal for {resolved_specialty.lower()} review: {detail}",
+                resolution=resolution,
+            )
+            for index, (detail, resolution) in enumerate(
+                [
+                    (
+                        "persistent symptoms despite standard first-line management",
+                        "Expanded diagnostics identified the underlying cause and the patient improved after targeted treatment.",
+                    ),
+                    (
+                        "multidisciplinary disagreement on the leading differential",
+                        "Consensus review clarified the next investigation path and narrowed the diagnosis.",
+                    ),
+                    (
+                        "unclear trajectory after initial stabilization",
+                        "Serial reassessment plus specialist input changed the care plan and resolved the case.",
+                    ),
+                ]
+            )
+        ]
+
+        return ForumCaseMatchResponse(
+            matched_doctors=doctors,
+            similar_cases=similar_cases,
         )
 
     def _build_summary(self, *, patient_name: str, urgency: UrgencyLevel, risks: list[RiskItem]) -> str:

@@ -24,7 +24,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type ApiMeResponse, fetchFastApiJson } from "@/lib/fastapi";
+import {
+  type ApiDoctorLicenseCheckResponse,
+  type ApiMeResponse,
+  type ApiPatientSignupResponse,
+  fetchFastApiJson
+} from "@/lib/fastapi";
 import {
   AUTH_COOKIE_NAME,
   AUTH_LICENSE_COOKIE_NAME,
@@ -66,16 +71,7 @@ function setSessionCookies({
   document.cookie = `${AUTH_LICENSE_VERIFIED_COOKIE_NAME}=${licenseVerified}; path=/; max-age=86400; samesite=lax`;
 }
 
-// Generate a random VitalID
-function generateVitalId() {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  let result = "VID-";
-  for (let i = 0; i < 6; i++) result += chars[Math.floor(Math.random() * chars.length)];
-  return result;
-}
-
 export function LoginForm() {
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState<"patient" | "doctor" | "register">("patient");
   const [mode, setMode] = useState<SessionRole>("patient");
 
@@ -133,9 +129,18 @@ export function LoginForm() {
       if (!isValidLicenseFormat(normalizedLicense)) {
         throw new Error("Enter a valid licence number, for example MED-20458.");
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 500));
-      setVerifiedLicenseNumber(normalizedLicense);
-      setLicenseStatus("Licence number verified. Doctor access is unlocked.");
+
+      const verification = await fetchFastApiJson<ApiDoctorLicenseCheckResponse>(
+        "/api/auth/doctor/license-check",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            license_number: normalizedLicense
+          })
+        }
+      );
+      setVerifiedLicenseNumber(verification.license_number);
+      setLicenseStatus(verification.message);
     } catch (error) {
       setVerifiedLicenseNumber(null);
       setLicenseStatus(error instanceof Error ? error.message : "Licence verification failed.");
@@ -172,17 +177,22 @@ export function LoginForm() {
         method: "POST",
         accessToken: data.session.access_token,
         body: JSON.stringify({
-          role: mode
+          role: mode,
+          license_number: isDoctorMode ? normalizedLicense : null
         })
       });
       const resolvedRole = sessionInfo.role;
-      const isResolvedDoctor = resolvedRole === "doctor";
+      const isResolvedDoctor = resolvedRole === "doctor" && Boolean(sessionInfo.license_verified);
+
+      if (isDoctorMode && !isResolvedDoctor) {
+        throw new Error("This account is not authorized for doctor access.");
+      }
 
       setSessionCookies({
         accessToken: data.session.access_token,
         role: resolvedRole,
-        licenseNumber: isResolvedDoctor ? normalizedLicense : null,
-        licenseVerified: isResolvedDoctor && isLicenseVerified
+        licenseNumber: isResolvedDoctor ? sessionInfo.license_number ?? normalizedLicense : null,
+        licenseVerified: Boolean(sessionInfo.license_verified)
       });
       window.location.assign("/dashboard");
     } catch (error) {
@@ -211,12 +221,26 @@ export function LoginForm() {
 
     setRegLoading(true);
     try {
-      // Simulate account creation (replace with Supabase signup in production)
-      await new Promise((r) => setTimeout(r, 1000));
-      const newVitalId = generateVitalId();
-      setGeneratedVitalId(newVitalId);
-    } catch {
-      setRegError("Failed to create account. Please try again.");
+      const response = await fetchFastApiJson<ApiPatientSignupResponse>("/api/auth/signup/patient", {
+        method: "POST",
+        body: JSON.stringify({
+          full_name: regFullName.trim(),
+          email: regEmail.trim().toLowerCase(),
+          password: regPassword,
+          blood_group: regBloodType,
+          dob: regDob,
+          emergency_contact: regPhone.trim() || null,
+          allergies: regAllergies
+            .split(",")
+            .map((item) => item.trim())
+            .filter(Boolean)
+        })
+      });
+      setGeneratedVitalId(response.vital_id);
+      setPatientEmail(response.email);
+      setPatientPassword(regPassword);
+    } catch (error) {
+      setRegError(error instanceof Error ? error.message : "Failed to create account. Please try again.");
     } finally {
       setRegLoading(false);
     }

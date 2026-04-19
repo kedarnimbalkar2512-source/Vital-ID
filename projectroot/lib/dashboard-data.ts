@@ -31,7 +31,8 @@ const doctorFieldPermissions: FieldPermissions = {
 
 async function resolveCurrentSession(
   accessToken: string,
-  requestedRole: "doctor" | "patient"
+  requestedRole: "doctor" | "patient",
+  licenseNumber: string | null
 ): Promise<ApiMeResponse> {
   try {
     return await fetchFastApiJson<ApiMeResponse>("/api/me", {
@@ -43,7 +44,8 @@ async function resolveCurrentSession(
         method: "POST",
         accessToken,
         body: JSON.stringify({
-          role: requestedRole
+          role: requestedRole,
+          license_number: requestedRole === "doctor" ? licenseNumber : null
         })
       });
     } catch {
@@ -70,6 +72,7 @@ function buildDoctorDashboardData(me: ApiMeResponse, viewer: ViewerContext): Das
     viewer,
     profile: {
       id: me.profile_id,
+      vitalId: me.vital_id ?? me.profile_id,
       fullName: me.name,
       role: "Doctor",
       bloodType: "",
@@ -105,8 +108,12 @@ export async function getDashboardData(): Promise<DashboardData> {
     redirect("/login");
   }
 
-  const me = await resolveCurrentSession(accessToken, requestedRole);
-  const viewer = buildViewer(me.role, licenseNumber, licenseVerified);
+  const me = await resolveCurrentSession(accessToken, requestedRole, licenseNumber);
+  const viewer = buildViewer(
+    me.role,
+    me.license_number ?? licenseNumber,
+    me.license_verified ?? licenseVerified
+  );
 
   if (me.role === "doctor") {
     return buildDoctorDashboardData(me, viewer);
@@ -131,12 +138,16 @@ export async function getPatientIdentityData(): Promise<DashboardData> {
     redirect("/login");
   }
 
-  const me = await resolveCurrentSession(accessToken, requestedRole);
+  const me = await resolveCurrentSession(accessToken, requestedRole, licenseNumber);
   if (me.role !== "patient") {
     redirect("/dashboard");
   }
 
-  const viewer = buildViewer(me.role, licenseNumber, licenseVerified);
+  const viewer = buildViewer(
+    me.role,
+    me.license_number ?? licenseNumber,
+    me.license_verified ?? licenseVerified
+  );
   const data = await fetchFastApiJson<ApiPatientIdentityResponse>("/api/patients/me/identity", {
     accessToken
   });

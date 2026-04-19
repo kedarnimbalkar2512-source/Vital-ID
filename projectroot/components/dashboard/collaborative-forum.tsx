@@ -1,244 +1,406 @@
 "use client";
 
 import {
-  Globe,
-  Plus,
-  Upload,
-  MessageSquare,
-  Clock,
-  ChevronUp,
-  Stethoscope,
-  X,
-  UserCheck,
-  FileSearch,
-  Loader2,
   CheckCircle2,
-  Mail
+  ChevronUp,
+  Clock,
+  FileSearch,
+  Globe,
+  Loader2,
+  Mail,
+  MessageSquare,
+  Plus,
+  Stethoscope,
+  Upload,
+  UserCheck,
+  X
 } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  buildCaseDisplayId,
+  fetchFastApiJson,
+  getBrowserAccessToken,
+  type ApiForumCaseCreateRequest,
+  type ApiForumCaseItem,
+  type ApiForumCaseMatchResponse,
+  type ApiForumCommentCreateRequest,
+  type ApiForumCommentItem,
+  type ApiForumCommentsResponse
+} from "@/lib/fastapi";
 import { formatDateTime } from "@/lib/utils";
-import type { DiagnosisEntry } from "@/types";
-
-// Mock global cases from other doctors
-const globalCases: DiagnosisEntry[] = [
-  {
-    id: "g-01",
-    caseId: "CASE-3891",
-    authorName: "Dr. Rahul Verma",
-    specialty: "Neurology",
-    note: "Patient 38F presenting with recurring focal seizures unresponsive to standard AEDs. MRI shows subtle cortical dysplasia. Seeking input on surgical candidacy criteria and pre-surgical workup recommendations.",
-    status: "Needs Review",
-    createdAt: "2026-04-18T09:00:00.000Z",
-    confidenceScore: 0
-  },
-  {
-    id: "g-02",
-    caseId: "CASE-3754",
-    authorName: "Dr. Amelia Fernandez",
-    specialty: "Rheumatology",
-    note: "Male 52, ANA positive, joint inflammation, skin rash, elevated CRP. DMARD therapy started but minimal response after 3 months. Overlap syndrome suspected. Seeking differential diagnosis support.",
-    status: "Shared",
-    createdAt: "2026-04-17T14:30:00.000Z",
-    confidenceScore: 0
-  },
-  {
-    id: "g-03",
-    caseId: "CASE-3612",
-    authorName: "Dr. James Okafor",
-    specialty: "Hepatology",
-    note: "Child 9M with unexplained hepatomegaly and elevated liver enzymes. Wilson's disease and metabolic disorders ruled out. Liver biopsy pending. Any experience with similar pediatric presentations?",
-    status: "Needs Review",
-    createdAt: "2026-04-16T11:00:00.000Z",
-    confidenceScore: 0
-  }
-];
-
-interface MatchedDoctor {
-  name: string;
-  specialty: string;
-  hospital: string;
-  country: string;
-  reason: string;
-}
-
-interface SimilarCase {
-  case_id: string;
-  title: string;
-  specialty: string;
-  description: string;
-  resolution: string;
-}
-
-interface MatchResult {
-  matched_doctors: MatchedDoctor[];
-  similar_cases: SimilarCase[];
-}
-
-interface ReplyState {
-  [caseId: string]: string;
-}
 
 interface CollaborativeForumProps {
-  initialCases: DiagnosisEntry[];
+  initialCases: ApiForumCaseItem[];
+  currentProfileId: string;
 }
 
-export function CollaborativeForum({ initialCases }: CollaborativeForumProps) {
-  const [showPostForm, setShowPostForm] = useState(false);
-  const [activeTab, setActiveTab] = useState<"global" | "my">("global");
-  const [replies, setReplies] = useState<ReplyState>({});
-  const [openReply, setOpenReply] = useState<string | null>(null);
-  const [savedStatus, setSavedStatus] = useState<string | null>(null);
-  const [invitedDoctors, setInvitedDoctors] = useState<Set<string>>(new Set());
+type ForumTab = "global" | "my";
+type ReplyState = Record<string, string>;
+type CommentsByCaseId = Record<string, ApiForumCommentItem[]>;
+type LoadingByCaseId = Record<string, boolean>;
 
-  // Post form state
+function getStatusVariant(status: string): "success" | "warning" | "secondary" {
+  if (status === "Resolved") return "success";
+  if (status === "Needs Review") return "warning";
+  return "secondary";
+}
+
+function getRequiredAccessToken() {
+  const accessToken = getBrowserAccessToken();
+  if (!accessToken) {
+    throw new Error("Your session expired. Please sign in again.");
+  }
+  return accessToken;
+}
+
+function CaseMeta({
+  authorName,
+  specialty,
+  createdAt
+}: {
+  authorName: string;
+  specialty?: string | null;
+  createdAt?: string | null;
+}) {
+  return (
+    <p className="flex items-center gap-1.5 text-sm text-slate-600">
+      <Stethoscope className="h-3.5 w-3.5 text-slate-400" />
+      <span className="font-medium">{authorName}</span>
+      <span className="text-slate-400">-</span>
+      <span>{specialty || "General Medicine"}</span>
+      <span className="text-slate-400">-</span>
+      <span className="flex items-center gap-1 text-xs text-slate-400">
+        <Clock className="h-3 w-3" />
+        {createdAt ? formatDateTime(createdAt) : "Just now"}
+      </span>
+    </p>
+  );
+}
+
+export function CollaborativeForum({
+  initialCases,
+  currentProfileId
+}: CollaborativeForumProps) {
+  const [cases, setCases] = useState<ApiForumCaseItem[]>(initialCases);
+  const [showPostForm, setShowPostForm] = useState(false);
+  const [activeTab, setActiveTab] = useState<ForumTab>("global");
+  const [savedStatus, setSavedStatus] = useState<string | null>(null);
+  const [forumError, setForumError] = useState<string | null>(null);
+  const [invitedDoctors, setInvitedDoctors] = useState<Set<string>>(new Set());
+  const [postedCaseId, setPostedCaseId] = useState<string | null>(null);
+
   const [caseTitle, setCaseTitle] = useState("");
   const [caseSpecialty, setCaseSpecialty] = useState("");
+  const [caseSymptoms, setCaseSymptoms] = useState("");
   const [caseDescription, setCaseDescription] = useState("");
-  const [myCases, setMyCases] = useState<DiagnosisEntry[]>(Array.isArray(initialCases) ? initialCases : []);
+  const [postingCase, setPostingCase] = useState(false);
 
-  // AI match state
   const [matchLoading, setMatchLoading] = useState(false);
-  const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
+  const [matchResult, setMatchResult] = useState<ApiForumCaseMatchResponse | null>(null);
   const [matchError, setMatchError] = useState<string | null>(null);
-  const [postedCaseId, setPostedCaseId] = useState<string | null>(null);
+
+  const [openDiscussionId, setOpenDiscussionId] = useState<string | null>(null);
+  const [replies, setReplies] = useState<ReplyState>({});
+  const [commentsByCaseId, setCommentsByCaseId] = useState<CommentsByCaseId>({});
+  const [loadingCommentsByCaseId, setLoadingCommentsByCaseId] = useState<LoadingByCaseId>({});
+  const [commentSavingCaseId, setCommentSavingCaseId] = useState<string | null>(null);
+
+  const myCases = cases.filter((item) => item.doctor_id === currentProfileId);
+  const communityCases = cases.filter((item) => item.doctor_id !== currentProfileId);
+
+  const handleInvite = (doctorName: string) => {
+    setInvitedDoctors((previous) => new Set(previous).add(doctorName));
+  };
+
+  const loadComments = async (caseId: string) => {
+    if (commentsByCaseId[caseId]) return;
+
+    setLoadingCommentsByCaseId((previous) => ({ ...previous, [caseId]: true }));
+    setForumError(null);
+
+    try {
+      const response = await fetchFastApiJson<ApiForumCommentsResponse>(
+        `/api/forum/cases/${encodeURIComponent(caseId)}/comments`,
+        {
+          accessToken: getRequiredAccessToken()
+        }
+      );
+      setCommentsByCaseId((previous) => ({ ...previous, [caseId]: response.comments }));
+    } catch (caughtError) {
+      setForumError(
+        caughtError instanceof Error ? caughtError.message : "Unable to load case discussion."
+      );
+    } finally {
+      setLoadingCommentsByCaseId((previous) => ({ ...previous, [caseId]: false }));
+    }
+  };
+
+  const toggleDiscussion = async (caseId: string) => {
+    if (openDiscussionId === caseId) {
+      setOpenDiscussionId(null);
+      return;
+    }
+
+    setOpenDiscussionId(caseId);
+    await loadComments(caseId);
+  };
 
   const handlePostCase = async () => {
     if (!caseTitle.trim() || !caseDescription.trim()) return;
 
-    // Add to my cases
-    const newCase: DiagnosisEntry = {
-      id: `my-${Date.now()}`,
-      caseId: `CASE-${Math.floor(Math.random() * 9000 + 1000)}`,
-      authorName: "You",
-      specialty: caseSpecialty || "General Medicine",
-      note: `${caseTitle}\n\n${caseDescription}`,
-      status: "Shared",
-      createdAt: new Date().toISOString(),
-      confidenceScore: 0
-    };
-    setMyCases((prev) => [newCase, ...(Array.isArray(prev) ? prev : [])]);
-    setPostedCaseId(newCase.id);
-    setShowPostForm(false);
-    setActiveTab("my");
-
-    // Trigger Groq AI matching
-    setMatchLoading(true);
+    setForumError(null);
+    setSavedStatus(null);
     setMatchResult(null);
     setMatchError(null);
+    setPostingCase(true);
 
     try {
-      const response = await fetch("http://localhost:8000/api/cases/match", {
+      const accessToken = getRequiredAccessToken();
+      const payload: ApiForumCaseCreateRequest = {
+        title: caseTitle.trim(),
+        specialty: caseSpecialty.trim() || "General Medicine",
+        symptoms: caseSymptoms.trim() || null,
+        description: caseDescription.trim(),
+        status: "Shared"
+      };
+
+      const createdCase = await fetchFastApiJson<ApiForumCaseItem>("/api/forum/cases", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: caseTitle,
-          specialty: caseSpecialty || "General Medicine",
-          description: caseDescription
-        })
+        accessToken,
+        body: JSON.stringify(payload)
       });
-      const data: MatchResult = await response.json();
-      setMatchResult(data);
-    } catch {
-      setMatchError("Could not connect to AI backend. Make sure the server is running.");
+
+      setCases((previous) => [createdCase, ...previous.filter((item) => item.id !== createdCase.id)]);
+      setPostedCaseId(createdCase.id);
+      setActiveTab("my");
+      setShowPostForm(false);
+      setSavedStatus("Your case is now live in the forum.");
+      setCaseTitle("");
+      setCaseSpecialty("");
+      setCaseSymptoms("");
+      setCaseDescription("");
+
+      setMatchLoading(true);
+      try {
+        const matchResponse = await fetchFastApiJson<ApiForumCaseMatchResponse>(
+          "/api/forum/cases/match",
+          {
+            method: "POST",
+            accessToken,
+            body: JSON.stringify({
+              title: payload.title,
+              specialty: payload.specialty,
+              description: payload.description
+            })
+          }
+        );
+        setMatchResult(matchResponse);
+      } catch (caughtError) {
+        setMatchError(
+          caughtError instanceof Error
+            ? caughtError.message
+            : "Unable to load AI match results for this case."
+        );
+      } finally {
+        setMatchLoading(false);
+      }
+    } catch (caughtError) {
+      setForumError(caughtError instanceof Error ? caughtError.message : "Unable to post case.");
     } finally {
-      setMatchLoading(false);
+      setPostingCase(false);
     }
-
-    setCaseTitle("");
-    setCaseSpecialty("");
-    setCaseDescription("");
   };
 
-  const handleInvite = (doctorName: string) => {
-    setInvitedDoctors((prev) => new Set(prev).add(doctorName));
+  const handleReply = async (caseId: string) => {
+    const comment = replies[caseId]?.trim();
+    if (!comment) return;
+
+    setForumError(null);
+    setSavedStatus(null);
+    setCommentSavingCaseId(caseId);
+
+    try {
+      const payload: ApiForumCommentCreateRequest = { comment };
+      const createdComment = await fetchFastApiJson<ApiForumCommentItem>(
+        `/api/forum/cases/${encodeURIComponent(caseId)}/comments`,
+        {
+          method: "POST",
+          accessToken: getRequiredAccessToken(),
+          body: JSON.stringify(payload)
+        }
+      );
+
+      setCommentsByCaseId((previous) => ({
+        ...previous,
+        [caseId]: [...(previous[caseId] ?? []), createdComment]
+      }));
+      setReplies((previous) => ({ ...previous, [caseId]: "" }));
+      setSavedStatus("Your comment has been shared with the case thread.");
+    } catch (caughtError) {
+      setForumError(
+        caughtError instanceof Error ? caughtError.message : "Unable to post your comment."
+      );
+    } finally {
+      setCommentSavingCaseId(null);
+    }
   };
 
-  const handleReply = (caseId: string) => {
-    if (!replies[caseId]?.trim()) return;
-    setSavedStatus("Your solution has been shared with the case author.");
-    setReplies((prev) => ({ ...prev, [caseId]: "" }));
-    setOpenReply(null);
-    setTimeout(() => setSavedStatus(null), 4000);
-  };
+  const renderDiscussion = (caseItem: ApiForumCaseItem) => {
+    const comments = commentsByCaseId[caseItem.id] ?? [];
+    const isLoading = loadingCommentsByCaseId[caseItem.id];
+    const isSaving = commentSavingCaseId === caseItem.id;
 
-  const statusVariant = (status: string) => {
-    if (status === "Resolved") return "success";
-    if (status === "Needs Review") return "warning";
-    return "secondary";
-  };
+    return (
+      <div className="space-y-4 border-t border-border/50 pt-4">
+        <div className="space-y-3">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+            Discussion
+          </p>
 
-  const CaseCard = ({ c, showReply }: { c: DiagnosisEntry; showReply: boolean }) => (
-    <Card className={postedCaseId === c.id ? "border-teal-300 ring-1 ring-teal-200" : ""}>
-      <CardContent className="pt-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5">
-                {c.caseId}
-              </span>
-              <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
-              <span className="text-xs text-slate-400 flex items-center gap-1">
-                <Clock className="h-3 w-3" /> {formatDateTime(c.createdAt)}
-              </span>
+          {isLoading ? (
+            <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading comments...
             </div>
-            <p className="flex items-center gap-1.5 text-sm text-slate-600">
-              <Stethoscope className="h-3.5 w-3.5 text-slate-400" />
-              <span className="font-medium">{c.authorName}</span>
-              <span className="text-slate-400">·</span>
-              <span>{c.specialty}</span>
-            </p>
+          ) : comments.length > 0 ? (
+            comments.map((comment) => (
+              <div
+                key={comment.id}
+                className="rounded-2xl border border-border/60 bg-slate-50 px-4 py-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-900">{comment.author_name}</p>
+                  <p className="text-xs text-slate-400">
+                    {comment.created_at ? formatDateTime(comment.created_at) : "Just now"}
+                  </p>
+                </div>
+                <p className="mt-2 text-sm leading-7 text-slate-700">{comment.comment}</p>
+              </div>
+            ))
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-500">
+              No comments yet. Start the discussion for this case.
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          <Label htmlFor={`reply-${caseItem.id}`}>Add a clinical note</Label>
+          <Textarea
+            id={`reply-${caseItem.id}`}
+            placeholder="Share your clinical insight, suggested next steps, or a differential to explore..."
+            rows={3}
+            value={replies[caseItem.id] ?? ""}
+            onChange={(event) =>
+              setReplies((previous) => ({
+                ...previous,
+                [caseItem.id]: event.target.value
+              }))
+            }
+          />
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              className="gap-1.5"
+              onClick={() => handleReply(caseItem.id)}
+              disabled={isSaving || !(replies[caseItem.id] ?? "").trim()}
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Sharing...
+                </>
+              ) : (
+                <>
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Share Comment
+                </>
+              )}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpenDiscussionId(null)}>
+              <X className="h-3.5 w-3.5" />
+              Close
+            </Button>
           </div>
         </div>
-        <p className="text-sm text-slate-700 leading-7">{c.note}</p>
+      </div>
+    );
+  };
 
-        {showReply && (
-          <div>
-            {openReply === c.id ? (
-              <div className="space-y-3 border-t border-border/50 pt-4">
-                <Label>Your solution or suggestion</Label>
-                <Textarea
-                  placeholder="Share your clinical insight, diagnosis suggestion, or recommended next steps..."
-                  rows={3}
-                  value={replies[c.id] ?? ""}
-                  onChange={(e) => setReplies((prev) => ({ ...prev, [c.id]: e.target.value }))}
-                />
-                <div className="flex gap-2">
-                  <Button size="sm" onClick={() => handleReply(c.id)} className="gap-1.5">
-                    <MessageSquare className="h-3.5 w-3.5" /> Share Solution
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setOpenReply(null)}>
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+  const renderCaseCard = (caseItem: ApiForumCaseItem) => {
+    const isOpen = openDiscussionId === caseItem.id;
+    const isMine = caseItem.doctor_id === currentProfileId;
+
+    return (
+      <Card key={caseItem.id} className={postedCaseId === caseItem.id ? "border-teal-300 ring-1 ring-teal-200" : ""}>
+        <CardContent className="space-y-4 pt-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-0.5 font-mono text-xs font-bold text-teal-700">
+                  {buildCaseDisplayId(caseItem.id)}
+                </span>
+                <Badge variant={getStatusVariant(caseItem.status)}>{caseItem.status}</Badge>
+                {isMine ? <Badge variant="outline">Your case</Badge> : null}
               </div>
-            ) : (
-              <Button size="sm" variant="outline" className="gap-1.5 mt-1" onClick={() => setOpenReply(c.id)}>
-                <MessageSquare className="h-3.5 w-3.5" /> Respond to this case
-              </Button>
-            )}
+              <p className="text-lg font-semibold text-slate-900">{caseItem.title}</p>
+              <CaseMeta
+                authorName={caseItem.author_name}
+                specialty={caseItem.specialty}
+                createdAt={caseItem.created_at}
+              />
+            </div>
           </div>
-        )}
-      </CardContent>
-    </Card>
-  );
+
+          {caseItem.symptoms ? (
+            <div className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-700">
+                Symptoms
+              </p>
+              <p className="mt-1 text-sm leading-7 text-slate-700">{caseItem.symptoms}</p>
+            </div>
+          ) : null}
+
+          <p className="text-sm leading-7 text-slate-700">{caseItem.description}</p>
+
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => void toggleDiscussion(caseItem.id)}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            {isOpen ? "Hide discussion" : isMine ? "View discussion" : "Respond to this case"}
+          </Button>
+
+          {isOpen ? renderDiscussion(caseItem) : null}
+        </CardContent>
+      </Card>
+    );
+  };
 
   return (
     <>
-      {savedStatus && (
+      {savedStatus ? (
         <div className="rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-700">
           {savedStatus}
         </div>
-      )}
+      ) : null}
 
-      {/* Tabs + Post button */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
+      {forumError ? (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {forumError}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex gap-2">
           <Button
             variant={activeTab === "global" ? "default" : "outline"}
@@ -246,7 +408,8 @@ export function CollaborativeForum({ initialCases }: CollaborativeForumProps) {
             onClick={() => setActiveTab("global")}
             className="gap-1.5"
           >
-            <Globe className="h-3.5 w-3.5" /> Global Cases
+            <Globe className="h-3.5 w-3.5" />
+            Global Cases
           </Button>
           <Button
             variant={activeTab === "my" ? "default" : "outline"}
@@ -254,91 +417,134 @@ export function CollaborativeForum({ initialCases }: CollaborativeForumProps) {
             onClick={() => setActiveTab("my")}
             className="gap-1.5"
           >
-            <Stethoscope className="h-3.5 w-3.5" /> My Posted Cases
+            <Stethoscope className="h-3.5 w-3.5" />
+            My Posted Cases
           </Button>
         </div>
-        <Button onClick={() => setShowPostForm(!showPostForm)} className="gap-1.5" size="sm">
-          {showPostForm ? <ChevronUp className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-          Post a Case
+
+        <Button onClick={() => setShowPostForm((value) => !value)} className="gap-1.5" size="sm">
+          {showPostForm ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5" />
+              Hide Form
+            </>
+          ) : (
+            <>
+              <Plus className="h-3.5 w-3.5" />
+              Post a Case
+            </>
+          )}
         </Button>
       </div>
 
-      {/* Post form */}
-      {showPostForm && (
+      {showPostForm ? (
         <Card className="border-teal-200 bg-teal-50/50">
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Post a Difficult Case</CardTitle>
             <CardDescription>
-              Describe the case — Groq AI will instantly match relevant specialists and similar resolved cases.
+              Describe the case and the FastAPI forum service will persist it, then run AI matching for specialists and similar cases.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Case title / chief complaint</Label>
+                <Label htmlFor="forum-title">Case title</Label>
                 <Input
-                  placeholder="e.g. Unexplained hepatomegaly in 9yr old"
+                  id="forum-title"
+                  placeholder="e.g. Unexplained hepatomegaly in a 9-year-old"
                   value={caseTitle}
-                  onChange={(e) => setCaseTitle(e.target.value)}
+                  onChange={(event) => setCaseTitle(event.target.value)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Specialty</Label>
+                <Label htmlFor="forum-specialty">Specialty</Label>
                 <Input
-                  placeholder="e.g. Hepatology, Neurology..."
+                  id="forum-specialty"
+                  placeholder="e.g. Hepatology"
                   value={caseSpecialty}
-                  onChange={(e) => setCaseSpecialty(e.target.value)}
+                  onChange={(event) => setCaseSpecialty(event.target.value)}
                 />
               </div>
             </div>
+
             <div className="space-y-1.5">
-              <Label>Case description</Label>
-              <Textarea
-                placeholder="Describe the patient (anonymized), symptoms, investigations done, treatments tried, and what you're struggling to determine..."
-                rows={5}
-                value={caseDescription}
-                onChange={(e) => setCaseDescription(e.target.value)}
+              <Label htmlFor="forum-symptoms">Symptoms / key findings</Label>
+              <Input
+                id="forum-symptoms"
+                placeholder="e.g. recurrent seizures, poor AED response, subtle MRI changes"
+                value={caseSymptoms}
+                onChange={(event) => setCaseSymptoms(event.target.value)}
               />
             </div>
-            <div className="flex items-center gap-3">
-              <Button variant="outline" className="gap-1.5" size="sm">
-                <Upload className="h-3.5 w-3.5" /> Attach Scans / Reports
+
+            <div className="space-y-1.5">
+              <Label htmlFor="forum-description">Case description</Label>
+              <Textarea
+                id="forum-description"
+                placeholder="Describe the anonymized case, workup so far, what has been ruled out, and the help you want from colleagues..."
+                rows={5}
+                value={caseDescription}
+                onChange={(event) => setCaseDescription(event.target.value)}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="outline" className="gap-1.5" size="sm" type="button">
+                <Upload className="h-3.5 w-3.5" />
+                Attach Scans / Reports
               </Button>
-              <Button onClick={handlePostCase} className="gap-1.5" disabled={!caseTitle.trim() || !caseDescription.trim()}>
-                <Globe className="h-3.5 w-3.5" /> Post & Find Matches
+              <Button
+                type="button"
+                onClick={handlePostCase}
+                className="gap-1.5"
+                disabled={postingCase || !caseTitle.trim() || !caseDescription.trim()}
+              >
+                {postingCase ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Posting...
+                  </>
+                ) : (
+                  <>
+                    <Globe className="h-3.5 w-3.5" />
+                    Post and Find Matches
+                  </>
+                )}
               </Button>
             </div>
           </CardContent>
         </Card>
-      )}
+      ) : null}
 
-      {/* AI Match Results — shown after posting */}
-      {(matchLoading || matchResult || matchError) && (
+      {matchLoading || matchResult || matchError ? (
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <div className="h-px flex-1 bg-border" />
-            <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">AI Match Results</span>
+            <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">
+              AI Match Results
+            </span>
             <div className="h-px flex-1 bg-border" />
           </div>
 
-          {matchLoading && (
+          {matchLoading ? (
             <Card className="border-dashed border-teal-300">
               <CardContent className="flex items-center justify-center gap-3 py-10 text-slate-500">
                 <Loader2 className="h-5 w-5 animate-spin text-teal-600" />
-                <p className="text-sm">Groq AI is analyzing your case and finding matches...</p>
+                <p className="text-sm">
+                  The forum AI is analyzing your case and finding relevant matches...
+                </p>
               </CardContent>
             </Card>
-          )}
+          ) : null}
 
-          {matchError && (
+          {matchError ? (
             <Card className="border-rose-200 bg-rose-50">
               <CardContent className="pt-5 text-sm text-rose-700">{matchError}</CardContent>
             </Card>
-          )}
+          ) : null}
 
-          {matchResult && (
+          {matchResult ? (
             <div className="grid gap-6 lg:grid-cols-2">
-              {/* Matched Doctors */}
               <Card>
                 <CardHeader className="pb-3">
                   <div className="flex items-center gap-2">
@@ -347,42 +553,60 @@ export function CollaborativeForum({ initialCases }: CollaborativeForumProps) {
                     </div>
                     <div>
                       <CardTitle className="text-base">Relevant Specialists</CardTitle>
-                      <CardDescription>Doctors matched by Groq AI based on your case</CardDescription>
+                      <CardDescription>
+                        Suggested doctors matched from the AI case analysis.
+                      </CardDescription>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  {matchResult.matched_doctors.map((doc, i) => (
-                    <div key={i} className="rounded-2xl border border-border/60 bg-slate-50 p-4 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-semibold text-slate-900">{doc.name}</p>
-                          <p className="text-xs text-slate-500">{doc.specialty} · {doc.hospital}</p>
-                          <p className="text-xs text-slate-400">{doc.country}</p>
+                  {matchResult.matched_doctors.length > 0 ? (
+                    matchResult.matched_doctors.map((doctor) => (
+                      <div
+                        key={`${doctor.name}-${doctor.hospital}`}
+                        className="space-y-2 rounded-2xl border border-border/60 bg-slate-50 p-4"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-900">{doctor.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {doctor.specialty} - {doctor.hospital}
+                            </p>
+                            <p className="text-xs text-slate-400">{doctor.country}</p>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant={invitedDoctors.has(doctor.name) ? "secondary" : "outline"}
+                            className="shrink-0 gap-1.5 text-xs"
+                            onClick={() => handleInvite(doctor.name)}
+                            disabled={invitedDoctors.has(doctor.name)}
+                          >
+                            {invitedDoctors.has(doctor.name) ? (
+                              <>
+                                <CheckCircle2 className="h-3 w-3" />
+                                Invited
+                              </>
+                            ) : (
+                              <>
+                                <Mail className="h-3 w-3" />
+                                Invite to Case
+                              </>
+                            )}
+                          </Button>
                         </div>
-                        <Button
-                          size="sm"
-                          variant={invitedDoctors.has(doc.name) ? "secondary" : "outline"}
-                          className="shrink-0 gap-1.5 text-xs"
-                          onClick={() => handleInvite(doc.name)}
-                          disabled={invitedDoctors.has(doc.name)}
-                        >
-                          {invitedDoctors.has(doc.name) ? (
-                            <><CheckCircle2 className="h-3 w-3" /> Invited</>
-                          ) : (
-                            <><Mail className="h-3 w-3" /> Invite to Case</>
-                          )}
-                        </Button>
+                        <p className="rounded-lg border border-teal-100 bg-teal-50 px-3 py-1.5 text-xs leading-5 text-teal-700">
+                          {doctor.reason}
+                        </p>
                       </div>
-                      <p className="text-xs text-teal-700 bg-teal-50 border border-teal-100 rounded-lg px-3 py-1.5 leading-5">
-                        {doc.reason}
-                      </p>
-                    </div>
-                  ))}
+                    ))
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      No specialist suggestions came back for this case yet.
+                    </p>
+                  )}
                 </CardContent>
               </Card>
 
-              {/* Similar Cases with Resolutions */}
               <Card>
                 <CardHeader className="pb-3">
                   <div className="flex items-center gap-2">
@@ -391,58 +615,81 @@ export function CollaborativeForum({ initialCases }: CollaborativeForumProps) {
                     </div>
                     <div>
                       <CardTitle className="text-base">Similar Past Cases</CardTitle>
-                      <CardDescription>Resolved cases matched by Groq AI — with outcomes</CardDescription>
+                      <CardDescription>
+                        Similar cases returned by the AI match endpoint.
+                      </CardDescription>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  {matchResult.similar_cases.map((sc, i) => (
-                    <div key={i} className="rounded-2xl border border-border/60 bg-slate-50 p-4 space-y-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs font-bold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg px-2 py-0.5">
-                          {sc.case_id}
-                        </span>
-                        <Badge variant="secondary">{sc.specialty}</Badge>
+                  {matchResult.similar_cases.length > 0 ? (
+                    matchResult.similar_cases.map((caseMatch) => (
+                      <div
+                        key={`${caseMatch.case_id}-${caseMatch.title}`}
+                        className="space-y-2 rounded-2xl border border-border/60 bg-slate-50 p-4"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 font-mono text-xs font-bold text-violet-700">
+                            {caseMatch.case_id}
+                          </span>
+                          <Badge variant="secondary">{caseMatch.specialty}</Badge>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900">{caseMatch.title}</p>
+                        <p className="text-xs leading-5 text-slate-500">{caseMatch.description}</p>
+                        <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5">
+                          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-teal-600">
+                            Resolution
+                          </p>
+                          <p className="text-xs leading-5 text-teal-800">{caseMatch.resolution}</p>
+                        </div>
                       </div>
-                      <p className="font-medium text-sm text-slate-900">{sc.title}</p>
-                      <p className="text-xs text-slate-500 leading-5">{sc.description}</p>
-                      <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5">
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-teal-600 mb-1">Resolution</p>
-                        <p className="text-xs text-teal-800 leading-5">{sc.resolution}</p>
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      No similar prior cases were returned for this post.
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             </div>
-          )}
+          ) : null}
         </div>
-      )}
+      ) : null}
 
-      {/* Cases list */}
       <div className="space-y-4">
         {activeTab === "global" ? (
           <>
-            <p className="text-xs text-slate-500 font-medium uppercase tracking-wide">
-              {globalCases.length} open cases from doctors worldwide
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              {communityCases.length} community case(s) currently available
             </p>
-            {globalCases.map((c) => <CaseCard key={c.id} c={c} showReply={true} />)}
+            {communityCases.length > 0 ? (
+              communityCases.map(renderCaseCard)
+            ) : (
+              <Card>
+                <CardContent className="pt-6 text-center text-slate-400">
+                  <Globe className="mx-auto mb-3 h-8 w-8 opacity-30" />
+                  <p className="text-sm">No community cases are available right now.</p>
+                </CardContent>
+              </Card>
+            )}
           </>
         ) : (
           <>
-            <p className="text-xs text-slate-500 font-medium uppercase tracking-wide">
-              {myCases.length} cases you've posted
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              {myCases.length} case(s) you&apos;ve posted
             </p>
-            {myCases.length === 0 ? (
+            {myCases.length > 0 ? (
+              myCases.map(renderCaseCard)
+            ) : (
               <Card>
                 <CardContent className="pt-6 text-center text-slate-400">
-                  <Globe className="h-8 w-8 mx-auto mb-3 opacity-30" />
-                  <p className="text-sm">You haven't posted any cases yet.</p>
-                  <p className="text-xs mt-1">Use "Post a Case" to get help from the global community.</p>
+                  <Globe className="mx-auto mb-3 h-8 w-8 opacity-30" />
+                  <p className="text-sm">You haven&apos;t posted any cases yet.</p>
+                  <p className="mt-1 text-xs">
+                    Use &quot;Post a Case&quot; to get help from the doctor network.
+                  </p>
                 </CardContent>
               </Card>
-            ) : (
-              myCases.map((c) => <CaseCard key={c.id} c={c} showReply={false} />)
             )}
           </>
         )}

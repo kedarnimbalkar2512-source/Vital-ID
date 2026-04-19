@@ -40,3 +40,30 @@ class ForumCommentItem(BaseModel):
 
 class ForumCommentsResponse(BaseModel):
     comments: list[ForumCommentItem] = Field(default_factory=list)
+
+
+class ForumMatchDoctorItem(BaseModel):
+    name: str
+    specialty: str
+    hospital: str
+    country: str
+    reason: str
+
+
+class ForumMatchSimilarCaseItem(BaseModel):
+    case_id: str
+    title: str
+    specialty: str
+    description: str
+    resolution: str
+
+
+class ForumCaseMatchRequest(BaseModel):
+    title: str
+    specialty: str | None = None
+    description: str
+
+
+class ForumCaseMatchResponse(BaseModel):
+    matched_doctors: list[ForumMatchDoctorItem] = Field(default_factory=list)
+    similar_cases: list[ForumMatchSimilarCaseItem] = Field(default_factory=list)

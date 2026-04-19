@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 
 from app.core.config import Settings
 from app.schemas.diagnosis import SimilarCasesResponse
+from app.schemas.forum import ForumCaseMatchResponse
 from app.schemas.notes import NotesAnalyzeResponse
 from app.schemas.patterns import PatternDetectResponse
 
@@ -128,6 +129,34 @@ Return only valid JSON with:
 """
         payload = await self._complete_json(prompt=prompt)
         return SimilarCasesResponse(**payload)
+
+    async def match_forum_case(
+        self,
+        *,
+        title: str,
+        specialty: str | None,
+        description: str,
+    ) -> ForumCaseMatchResponse:
+        prompt = f"""
+You are a medical AI assistant for a collaborative diagnosis platform.
+
+A doctor has posted this case:
+Title: {title}
+Specialty: {specialty or "General Medicine"}
+Description: {description}
+
+Your job is to return two things:
+
+1. A list of 3 relevant doctors from around the world who would be best suited to help with this case. These should be realistic fictional doctors with name, country, specialty, hospital, and a brief reason why they are relevant.
+
+2. A list of 3 similar past cases from medical literature or clinical records. Each case should include: a case ID, a brief title, the specialty, a description of the case, and the resolution.
+
+Return only valid JSON with:
+- matched_doctors: list of objects with name, specialty, hospital, country, reason
+- similar_cases: list of objects with case_id, title, specialty, description, resolution
+"""
+        payload = await self._complete_json(prompt=prompt)
+        return ForumCaseMatchResponse(**payload)
 
     async def _complete_json(self, *, prompt: str) -> dict[str, Any]:
         if not self.settings.groq_api_key:

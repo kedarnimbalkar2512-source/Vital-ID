@@ -70,11 +70,13 @@ def get_auth_service(
     auth_gateway: SupabaseAuthGateway = Depends(get_supabase_auth_gateway),
     user_repository: UserRepository = Depends(get_user_repository),
     patient_repository: PatientRepository = Depends(get_patient_repository),
+    visibility_repository: VisibilityRepository = Depends(get_visibility_repository),
 ) -> AuthService:
     return AuthService(
         auth_gateway=auth_gateway,
         user_repository=user_repository,
         patient_repository=patient_repository,
+        visibility_repository=visibility_repository,
     )
 
 
@@ -175,9 +177,11 @@ def get_forum_service(
     case_repository: CaseRepository = Depends(get_case_repository),
     comment_repository: CommentRepository = Depends(get_comment_repository),
     user_repository: UserRepository = Depends(get_user_repository),
+    provider: ClinicalAIProvider = Depends(get_clinical_ai_provider),
 ) -> ForumService:
     return ForumService(
         case_repository=case_repository,
         comment_repository=comment_repository,
         user_repository=user_repository,
+        provider=provider,
     )

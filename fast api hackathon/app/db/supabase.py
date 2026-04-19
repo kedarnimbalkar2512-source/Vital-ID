@@ -31,6 +31,76 @@ class SupabaseAuthGateway:
             detail=f"Supabase token validation failed: {detail}",
         )
 
+    async def create_auth_user(
+        self,
+        *,
+        email: str,
+        password: str,
+        user_metadata: dict[str, Any] | None = None,
+        app_metadata: dict[str, Any] | None = None,
+        email_confirm: bool = True,
+    ) -> dict[str, Any]:
+        service_role_key = self._require_service_role_key()
+        payload = {
+            "email": email,
+            "password": password,
+            "email_confirm": email_confirm,
+            "user_metadata": user_metadata or {},
+            "app_metadata": app_metadata or {},
+        }
+        async with httpx.AsyncClient(timeout=self.settings.request_timeout_seconds) as client:
+            response = await client.post(
+                f"{self.auth_url}/admin/users",
+                headers={
+                    "apikey": service_role_key,
+                    "Authorization": f"Bearer {service_role_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+
+        if response.status_code in {status.HTTP_200_OK, status.HTTP_201_CREATED}:
+            data = response.json()
+            if isinstance(data, dict):
+                return data
+
+        detail = _extract_error_detail(response)
+        if response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY or "already" in detail.lower():
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Supabase auth user creation failed: {detail}",
+        )
+
+    async def delete_auth_user(self, user_id: str) -> None:
+        service_role_key = self._require_service_role_key()
+        async with httpx.AsyncClient(timeout=self.settings.request_timeout_seconds) as client:
+            response = await client.delete(
+                f"{self.auth_url}/admin/users/{user_id}",
+                headers={
+                    "apikey": service_role_key,
+                    "Authorization": f"Bearer {service_role_key}",
+                },
+            )
+
+        if response.status_code in {status.HTTP_200_OK, status.HTTP_204_NO_CONTENT}:
+            return
+
+        detail = _extract_error_detail(response)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Supabase auth user rollback failed: {detail}",
+        )
+
+    def _require_service_role_key(self) -> str:
+        if not self.settings.supabase_service_role_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Supabase service role key is not configured.",
+            )
+        return self.settings.supabase_service_role_key
+
 
 class SupabaseDataClient:
     def __init__(
@@ -179,6 +249,34 @@ class SupabaseDataClient:
             )
 
         self._raise_for_status(response)
+        data = response.json()
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            return [data]
+        return []
+
+    async def delete_rows(
+        self,
+        table: str,
+        *,
+        filters: dict[str, str],
+        returning: str = "representation",
+    ) -> list[dict[str, Any]]:
+        headers = {
+            **self.default_headers,
+            "Prefer": f"return={returning}",
+        }
+        async with httpx.AsyncClient(timeout=self.settings.request_timeout_seconds) as client:
+            response = await client.delete(
+                f"{self.base_url}/{table}",
+                headers=headers,
+                params=filters,
+            )
+
+        self._raise_for_status(response)
+        if not response.content:
+            return []
         data = response.json()
         if isinstance(data, list):
             return data

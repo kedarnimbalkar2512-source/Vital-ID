@@ -19,6 +19,7 @@ class FieldPermissions(BaseModel):
 class PatientProfileItem(BaseModel):
     id: str
     user_id: str | None = None
+    vital_id: str | None = None
     full_name: str
     role: str = "Patient"
     age: int | None = None
@@ -72,6 +73,7 @@ class TreatmentHistoryItem(BaseModel):
     notes: str | None = None
     follow_up_date: str | None = None
     created_at: str | None = None
+    added_by: str | None = None
 
 
 class MedicalHistoryItem(BaseModel):
@@ -83,6 +85,7 @@ class MedicalHistoryItem(BaseModel):
     doctor_name: str | None = None
     event_date: str | None = None
     created_at: str | None = None
+    added_by: str | None = None
 
 
 class PatientDashboardResponse(BaseModel):
@@ -133,3 +136,42 @@ class PatientIdentityUpdateRequest(BaseModel):
     diagnosis: str | None = None
     prescription: str | None = None
     notes: str | None = None
+
+
+class DoctorDiagnosisCreateRequest(BaseModel):
+    diagnosis: str = Field(min_length=1)
+    notes: str | None = None
+    prescription: str | None = None
+    medications: list[str] = Field(default_factory=list)
+    visit_date: str | None = None
+
+
+class DoctorTreatmentCreateRequest(BaseModel):
+    diagnosis: str | None = None
+    treatment: str = Field(min_length=1)
+    notes: str | None = None
+    specialty: str | None = None
+    follow_up_date: str | None = None
+
+
+class PatientTreatmentHistoryCreateRequest(BaseModel):
+    diagnosis: str = Field(min_length=1)
+    treatment: str | None = None
+    notes: str | None = None
+    specialty: str | None = None
+    doctor_name: str | None = None
+    follow_up_date: str | None = None
+    date: str = Field(min_length=1)
+
+
+class PatientMedicalHistoryCreateRequest(BaseModel):
+    event_type: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    facility: str | None = None
+    doctor_name: str | None = None
+    event_date: str = Field(min_length=1)
+
+
+class DeleteResponse(BaseModel):
+    deleted: bool = True

@@ -52,6 +52,7 @@ export interface TreatmentRecord {
   treatment: string;
   notes: string;
   followUp?: string;
+  addedBy?: "patient" | "doctor";
 }
 
 export interface MedicalHistoryEntry {
@@ -62,6 +63,7 @@ export interface MedicalHistoryEntry {
   description: string;
   facility: string;
   doctorName: string;
+  addedBy?: "patient" | "doctor";
 }
 
 // Field-level visibility permissions set by doctor
@@ -79,6 +81,7 @@ export interface FieldPermissions {
 
 export interface ProfileSummary {
   id: string;
+  vitalId: string;
   fullName: string;
   role: string;
   bloodType: string;

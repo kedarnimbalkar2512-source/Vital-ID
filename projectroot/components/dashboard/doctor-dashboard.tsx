@@ -30,6 +30,7 @@ import {
   type ApiPatientFullProfileResponse,
   fetchFastApiJson,
   getBrowserAccessToken,
+  lookupPatientByIdentifier,
   mapApiPatientFullProfileToLookup,
   type PatientLookupData
 } from "@/lib/fastapi";
@@ -43,12 +44,33 @@ import {
 
 type AccessMethod = "manual" | "qr";
 
+function extractLookupIdentifier(rawValue: string) {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        vitalId?: string;
+        vital_id?: string;
+        patientId?: string;
+      };
+      return parsed.vitalId ?? parsed.vital_id ?? parsed.patientId ?? trimmed;
+    } catch {
+      return trimmed;
+    }
+  }
+
+  return trimmed;
+}
+
 export function DoctorDashboard() {
   const router = useRouter();
   const [accessMethod, setAccessMethod] = useState<AccessMethod>("manual");
   const [vitalId, setVitalId] = useState("");
   const [scannedId, setScannedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [patientData, setPatientData] = useState<PatientLookupData | null>(null);
   const [showAddDiagnosis, setShowAddDiagnosis] = useState(false);
@@ -68,13 +90,14 @@ export function DoctorDashboard() {
     router.refresh();
   };
 
-  const loadPatient = async (patientId: string) => {
+  const loadPatient = async (rawIdentifier: string) => {
     setError(null);
-    setPatientData(null);
+    setSaveStatus(null);
     setLoading(true);
 
     try {
-      if (!patientId.trim()) {
+      const identifier = extractLookupIdentifier(rawIdentifier);
+      if (!identifier) {
         throw new Error("Enter a patient ID before looking up the record.");
       }
 
@@ -83,16 +106,12 @@ export function DoctorDashboard() {
         throw new Error("Your session expired. Please sign in again.");
       }
 
-      const response = await fetchFastApiJson<ApiPatientFullProfileResponse>(
-        `/api/patients/${encodeURIComponent(patientId.trim())}/full-profile`,
-        { accessToken }
-      );
-
-      const mapped = mapApiPatientFullProfileToLookup(response);
+      const mapped = await lookupPatientByIdentifier(identifier, accessToken);
       setPatientData(mapped);
-      setVitalId(mapped.patientId);
-      setScannedId(mapped.patientId);
+      setVitalId(mapped.vitalId);
+      setScannedId(mapped.vitalId);
     } catch (caughtError) {
+      setPatientData(null);
       setError(caughtError instanceof Error ? caughtError.message : "Lookup failed.");
     } finally {
       setLoading(false);
@@ -108,24 +127,85 @@ export function DoctorDashboard() {
     await loadPatient(scannedId);
   };
 
+  const refreshPatientFromResponse = (response: ApiPatientFullProfileResponse) => {
+    const mapped = mapApiPatientFullProfileToLookup(response);
+    setPatientData(mapped);
+    setVitalId(mapped.vitalId);
+    setScannedId(mapped.vitalId);
+  };
+
   const handleSaveDiagnosis = async () => {
-    if (!diagnosisNote.trim()) return;
-    setSaveStatus("Saving...");
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    setSaveStatus("Diagnosis note saved locally in this session.");
-    setDiagnosisNote("");
-    setShowAddDiagnosis(false);
-    setTimeout(() => setSaveStatus(null), 3000);
+    if (!diagnosisNote.trim() || !patientData) return;
+
+    setSaving(true);
+    setSaveStatus("Saving diagnosis...");
+    setError(null);
+
+    try {
+      const accessToken = getBrowserAccessToken();
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
+      }
+
+      const response = await fetchFastApiJson<ApiPatientFullProfileResponse>(
+        `/api/patients/${encodeURIComponent(patientData.patientId)}/diagnoses`,
+        {
+          method: "POST",
+          accessToken,
+          body: JSON.stringify({
+            diagnosis: diagnosisNote.trim(),
+            notes: diagnosisNote.trim()
+          })
+        }
+      );
+
+      refreshPatientFromResponse(response);
+      setSaveStatus("Diagnosis saved to the live patient record.");
+      setDiagnosisNote("");
+      setShowAddDiagnosis(false);
+    } catch (caughtError) {
+      setSaveStatus(null);
+      setError(caughtError instanceof Error ? caughtError.message : "Unable to save diagnosis.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveTreatment = async () => {
-    if (!treatmentNote.trim()) return;
-    setSaveStatus("Saving...");
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    setSaveStatus("Treatment note saved locally in this session.");
-    setTreatmentNote("");
-    setShowAddTreatment(false);
-    setTimeout(() => setSaveStatus(null), 3000);
+    if (!treatmentNote.trim() || !patientData) return;
+
+    setSaving(true);
+    setSaveStatus("Saving treatment...");
+    setError(null);
+
+    try {
+      const accessToken = getBrowserAccessToken();
+      if (!accessToken) {
+        throw new Error("Your session expired. Please sign in again.");
+      }
+
+      const response = await fetchFastApiJson<ApiPatientFullProfileResponse>(
+        `/api/patients/${encodeURIComponent(patientData.patientId)}/treatments`,
+        {
+          method: "POST",
+          accessToken,
+          body: JSON.stringify({
+            treatment: treatmentNote.trim(),
+            notes: treatmentNote.trim()
+          })
+        }
+      );
+
+      refreshPatientFromResponse(response);
+      setSaveStatus("Treatment saved to the live patient record.");
+      setTreatmentNote("");
+      setShowAddTreatment(false);
+    } catch (caughtError) {
+      setSaveStatus(null);
+      setError(caughtError instanceof Error ? caughtError.message : "Unable to save treatment.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const patient = patientData;
@@ -142,7 +222,7 @@ export function DoctorDashboard() {
             Patient Lookup
           </h1>
           <p className="mt-2 text-sm leading-7 text-slate-500">
-            Enter a patient&apos;s Vital ID or load a scanned patient ID to open the live medical record.
+            Enter a patient&apos;s VitalID or load a decoded QR payload to open the live medical record.
           </p>
         </div>
         <Button variant="outline" onClick={handleLogout} className="w-fit gap-2">
@@ -204,18 +284,14 @@ export function DoctorDashboard() {
                 <Label htmlFor="vitalid">VitalID Number</Label>
                 <Input
                   id="vitalid"
-                  placeholder="Enter patient ID / Vital ID"
+                  placeholder="Enter patient VitalID"
                   value={vitalId}
                   onChange={(event) => setVitalId(event.target.value)}
                   required
                   className="font-mono"
                 />
               </div>
-              <Button
-                type="submit"
-                className="gap-2 bg-teal-700 hover:bg-teal-800"
-                disabled={loading}
-              >
+              <Button type="submit" className="gap-2 bg-teal-700 hover:bg-teal-800" disabled={loading}>
                 {loading ? (
                   <>
                     <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -234,7 +310,7 @@ export function DoctorDashboard() {
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
                 <Zap className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
-                  <strong>QR lookup:</strong> paste the patient ID decoded from the QR code to
+                  <strong>QR lookup:</strong> paste the decoded QR payload or the VitalID inside it to
                   load the live record.
                 </span>
               </div>
@@ -244,10 +320,10 @@ export function DoctorDashboard() {
                   <ScanLine className="h-16 w-16 text-teal-300" />
                 </div>
                 <div className="w-full max-w-md space-y-2">
-                  <Label htmlFor="scanned-patient-id">Scanned patient ID</Label>
+                  <Label htmlFor="scanned-patient-id">Scanned patient data</Label>
                   <Input
                     id="scanned-patient-id"
-                    placeholder="Paste the ID decoded from the QR code"
+                    placeholder='Paste the QR payload or VitalID, for example {"vitalId":"VID-AB12CD"}'
                     value={scannedId}
                     onChange={(event) => setScannedId(event.target.value)}
                     className="font-mono"
@@ -290,7 +366,7 @@ export function DoctorDashboard() {
         </CardContent>
       </Card>
 
-      {patient && latestRecord ? (
+      {patient ? (
         <>
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
@@ -306,6 +382,7 @@ export function DoctorDashboard() {
                 <div className="grid grid-cols-2 gap-3">
                   {[
                     { label: "Full Name", value: patient.profile.fullName },
+                    { label: "VitalID", value: patient.vitalId },
                     { label: "Blood Type", value: patient.profile.bloodType },
                     { label: "Date of Birth", value: patient.profile.dob || "Not provided" },
                     { label: "Insurance", value: patient.profile.insuranceProvider }
@@ -340,35 +417,47 @@ export function DoctorDashboard() {
                 <CardDescription>Most recent recorded measurements</CardDescription>
               </CardHeader>
               <CardContent className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { label: "Blood Pressure", value: latestRecord.bloodPressure },
-                    { label: "Heart Rate", value: `${latestRecord.heartRate} bpm` },
-                    { label: "O2 Saturation", value: `${latestRecord.oxygenSaturation}%` },
-                    { label: "Temperature", value: latestRecord.temperature },
-                    { label: "Height", value: `${latestRecord.heightCm} cm` },
-                    { label: "Weight", value: `${latestRecord.weightKg} kg` }
-                  ].map((vital) => (
-                    <div key={vital.label} className="rounded-xl bg-slate-50 px-3 py-2">
-                      <p className="text-[10px] uppercase tracking-wide text-slate-500">
-                        {vital.label}
-                      </p>
-                      <p className="mt-0.5 text-sm font-bold text-slate-900">{vital.value}</p>
+                {latestRecord ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { label: "Blood Pressure", value: latestRecord.bloodPressure },
+                        { label: "Heart Rate", value: `${latestRecord.heartRate} bpm` },
+                        { label: "O2 Saturation", value: `${latestRecord.oxygenSaturation}%` },
+                        { label: "Temperature", value: latestRecord.temperature },
+                        { label: "Height", value: `${latestRecord.heightCm} cm` },
+                        { label: "Weight", value: `${latestRecord.weightKg} kg` }
+                      ].map((vital) => (
+                        <div key={vital.label} className="rounded-xl bg-slate-50 px-3 py-2">
+                          <p className="text-[10px] uppercase tracking-wide text-slate-500">
+                            {vital.label}
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold text-slate-900">{vital.value}</p>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                  <p className="mb-2 text-[10px] uppercase tracking-wide text-amber-600">
-                    Allergies
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {patient.allergies.map((allergy) => (
-                      <Badge key={allergy} variant="warning">
-                        {allergy}
-                      </Badge>
-                    ))}
+                    <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                      <p className="mb-2 text-[10px] uppercase tracking-wide text-amber-600">
+                        Allergies
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {patient.allergies.length > 0 ? (
+                          patient.allergies.map((allergy) => (
+                            <Badge key={allergy} variant="warning">
+                              {allergy}
+                            </Badge>
+                          ))
+                        ) : (
+                          <p className="text-sm text-slate-600">No allergies recorded.</p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm text-slate-500">
+                    No vitals have been recorded for this patient yet.
                   </div>
-                </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -384,18 +473,22 @@ export function DoctorDashboard() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-2">
-                {latestRecord.medications.map((medication, index) => (
-                  <div
-                    key={`${medication}-${index}`}
-                    className="flex items-center justify-between rounded-xl border border-border/60 bg-slate-50 px-4 py-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="h-2 w-2 rounded-full bg-teal-500" />
-                      <p className="text-sm font-medium text-slate-900">{medication}</p>
+                {latestRecord?.medications.length ? (
+                  latestRecord.medications.map((medication, index) => (
+                    <div
+                      key={`${medication}-${index}`}
+                      className="flex items-center justify-between rounded-xl border border-border/60 bg-slate-50 px-4 py-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="h-2 w-2 rounded-full bg-teal-500" />
+                        <p className="text-sm font-medium text-slate-900">{medication}</p>
+                      </div>
+                      <Badge variant="secondary">Active</Badge>
                     </div>
-                    <Badge variant="secondary">Active</Badge>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <p className="text-sm text-slate-500">No current medications on record.</p>
+                )}
               </CardContent>
             </Card>
 
@@ -409,15 +502,19 @@ export function DoctorDashboard() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-2">
-                {patient.conditions.map((condition, index) => (
-                  <div
-                    key={`${condition}-${index}`}
-                    className="flex items-center gap-3 rounded-xl border border-border/60 bg-slate-50 px-4 py-3"
-                  >
-                    <div className="h-2 w-2 rounded-full bg-rose-400" />
-                    <p className="text-sm font-medium text-slate-900">{condition}</p>
-                  </div>
-                ))}
+                {patient.conditions.length > 0 ? (
+                  patient.conditions.map((condition, index) => (
+                    <div
+                      key={`${condition}-${index}`}
+                      className="flex items-center gap-3 rounded-xl border border-border/60 bg-slate-50 px-4 py-3"
+                    >
+                      <div className="h-2 w-2 rounded-full bg-rose-400" />
+                      <p className="text-sm font-medium text-slate-900">{condition}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm text-slate-500">No conditions on record.</p>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -431,16 +528,8 @@ export function DoctorDashboard() {
                   </div>
                   <CardTitle className="text-base">Add New Diagnosis</CardTitle>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowAddDiagnosis(!showAddDiagnosis)}
-                >
-                  {showAddDiagnosis ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
+                <Button variant="ghost" size="sm" onClick={() => setShowAddDiagnosis((value) => !value)}>
+                  {showAddDiagnosis ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </Button>
               </div>
             </CardHeader>
@@ -455,8 +544,9 @@ export function DoctorDashboard() {
                     onChange={(event) => setDiagnosisNote(event.target.value)}
                   />
                 </div>
-                <Button onClick={handleSaveDiagnosis} className="gap-2">
-                  <Plus className="h-4 w-4" /> Save Diagnosis
+                <Button onClick={handleSaveDiagnosis} className="gap-2" disabled={saving || !diagnosisNote.trim()}>
+                  {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  Save Diagnosis
                 </Button>
               </CardContent>
             ) : null}
@@ -471,16 +561,8 @@ export function DoctorDashboard() {
                   </div>
                   <CardTitle className="text-base">Add New Treatment</CardTitle>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowAddTreatment(!showAddTreatment)}
-                >
-                  {showAddTreatment ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
+                <Button variant="ghost" size="sm" onClick={() => setShowAddTreatment((value) => !value)}>
+                  {showAddTreatment ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </Button>
               </div>
             </CardHeader>
@@ -495,8 +577,9 @@ export function DoctorDashboard() {
                     onChange={(event) => setTreatmentNote(event.target.value)}
                   />
                 </div>
-                <Button onClick={handleSaveTreatment} className="gap-2">
-                  <Plus className="h-4 w-4" /> Save Treatment
+                <Button onClick={handleSaveTreatment} className="gap-2" disabled={saving || !treatmentNote.trim()}>
+                  {saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  Save Treatment
                 </Button>
               </CardContent>
             ) : null}

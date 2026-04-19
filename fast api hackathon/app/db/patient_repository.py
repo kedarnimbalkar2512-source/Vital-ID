@@ -26,6 +26,17 @@ class PatientRepository:
             filters={"user_id": f"eq.{user_id}"},
         )
 
+    async def get_patient_by_vital_id(
+        self,
+        data_client: SupabaseDataClient,
+        vital_id: str,
+    ) -> dict[str, Any] | None:
+        return await data_client.select_one(
+            "patients",
+            columns="*",
+            filters={"vital_id": f"eq.{vital_id}"},
+        )
+
     async def list_patients(
         self,
         data_client: SupabaseDataClient,
@@ -60,6 +71,19 @@ class PatientRepository:
         payload: dict[str, Any],
     ) -> dict[str, Any] | None:
         rows = await data_client.insert("medical_records", payload=payload)
+        return rows[0] if rows else None
+
+    async def delete_medical_record(
+        self,
+        data_client: SupabaseDataClient,
+        *,
+        record_id: str,
+        patient_id: str,
+    ) -> dict[str, Any] | None:
+        rows = await data_client.delete_rows(
+            "medical_records",
+            filters={"id": f"eq.{record_id}", "patient_id": f"eq.{patient_id}"},
+        )
         return rows[0] if rows else None
 
     async def update_patient(

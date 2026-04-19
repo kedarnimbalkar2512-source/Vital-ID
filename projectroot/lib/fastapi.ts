@@ -14,9 +14,42 @@ export interface ApiMeResponse {
   user_id: string;
   profile_id: string;
   patient_id?: string | null;
+  vital_id?: string | null;
   name: string;
   email: string;
   role: "doctor" | "patient";
+  license_number?: string | null;
+  license_verified?: boolean;
+}
+
+export interface ApiPatientSignupRequest {
+  full_name: string;
+  email: string;
+  password: string;
+  blood_group: string;
+  dob: string;
+  emergency_contact?: string | null;
+  allergies?: string[];
+}
+
+export interface ApiPatientSignupResponse {
+  auth_user_id: string;
+  profile_id: string;
+  patient_id: string;
+  vital_id: string;
+  email: string;
+  full_name: string;
+  role: "patient";
+}
+
+export interface ApiDoctorLicenseCheckRequest {
+  license_number: string;
+}
+
+export interface ApiDoctorLicenseCheckResponse {
+  license_number: string;
+  license_verified: boolean;
+  message: string;
 }
 
 export interface ApiAlertItem {
@@ -45,6 +78,7 @@ export interface ApiFieldPermissions {
 export interface ApiPatientProfileItem {
   id: string;
   user_id?: string | null;
+  vital_id?: string | null;
   full_name: string;
   role: string;
   age?: number | null;
@@ -98,6 +132,7 @@ export interface ApiTreatmentHistoryItem {
   notes?: string | null;
   follow_up_date?: string | null;
   created_at?: string | null;
+  added_by?: "patient" | "doctor" | null;
 }
 
 export interface ApiMedicalHistoryItem {
@@ -109,6 +144,7 @@ export interface ApiMedicalHistoryItem {
   doctor_name?: string | null;
   event_date?: string | null;
   created_at?: string | null;
+  added_by?: "patient" | "doctor" | null;
 }
 
 export interface ApiPatientDashboardResponse {
@@ -137,6 +173,41 @@ export interface ApiPatientFullProfileResponse {
   field_permissions: ApiFieldPermissions;
 }
 
+export interface ApiDoctorDiagnosisCreateRequest {
+  diagnosis: string;
+  notes?: string | null;
+  prescription?: string | null;
+  medications?: string[];
+  visit_date?: string | null;
+}
+
+export interface ApiDoctorTreatmentCreateRequest {
+  diagnosis?: string | null;
+  treatment: string;
+  notes?: string | null;
+  specialty?: string | null;
+  follow_up_date?: string | null;
+}
+
+export interface ApiPatientTreatmentHistoryCreateRequest {
+  diagnosis: string;
+  treatment?: string | null;
+  notes?: string | null;
+  specialty?: string | null;
+  doctor_name?: string | null;
+  follow_up_date?: string | null;
+  date: string;
+}
+
+export interface ApiPatientMedicalHistoryCreateRequest {
+  event_type: string;
+  title: string;
+  description?: string | null;
+  facility?: string | null;
+  doctor_name?: string | null;
+  event_date: string;
+}
+
 export interface ApiForumCaseItem {
   id: string;
   doctor_id: string;
@@ -149,6 +220,18 @@ export interface ApiForumCaseItem {
   created_at?: string | null;
 }
 
+export interface ApiForumCasesResponse {
+  cases: ApiForumCaseItem[];
+}
+
+export interface ApiForumCaseCreateRequest {
+  title: string;
+  symptoms?: string | null;
+  description: string;
+  specialty?: string | null;
+  status?: string;
+}
+
 export interface ApiForumCommentItem {
   id: string;
   case_id: string;
@@ -156,6 +239,41 @@ export interface ApiForumCommentItem {
   author_name: string;
   comment: string;
   created_at?: string | null;
+}
+
+export interface ApiForumCommentsResponse {
+  comments: ApiForumCommentItem[];
+}
+
+export interface ApiForumCommentCreateRequest {
+  comment: string;
+}
+
+export interface ApiForumMatchedDoctorItem {
+  name: string;
+  specialty: string;
+  hospital: string;
+  country: string;
+  reason: string;
+}
+
+export interface ApiForumMatchedCaseItem {
+  case_id: string;
+  title: string;
+  specialty: string;
+  description: string;
+  resolution: string;
+}
+
+export interface ApiForumCaseMatchRequest {
+  title: string;
+  specialty?: string | null;
+  description: string;
+}
+
+export interface ApiForumCaseMatchResponse {
+  matched_doctors: ApiForumMatchedDoctorItem[];
+  similar_cases: ApiForumMatchedCaseItem[];
 }
 
 export interface ApiNotesAnalyzeResponse {
@@ -182,6 +300,7 @@ export interface ApiSimilarCasesResponse {
 
 export interface PatientLookupData {
   patientId: string;
+  vitalId: string;
   profile: ProfileSummary;
   age: number | null;
   allergies: string[];
@@ -207,6 +326,7 @@ function normalizeList(value: unknown): string[] {
 function mapProfileSummary(profile: ApiPatientProfileItem): ProfileSummary {
   return {
     id: profile.id,
+    vitalId: profile.vital_id ?? profile.id,
     fullName: profile.full_name,
     role: profile.role,
     bloodType: profile.blood_group ?? "Unknown",
@@ -280,13 +400,16 @@ function mapTreatmentRecord(item: ApiTreatmentHistoryItem): TreatmentRecord {
     diagnosis: item.diagnosis ?? "Not specified",
     treatment: item.treatment ?? "Not specified",
     notes: item.notes ?? "",
-    followUp: item.follow_up_date ?? undefined
+    followUp: item.follow_up_date ?? undefined,
+    addedBy: item.added_by ?? undefined
   };
 }
 
 function mapMedicalHistoryEntry(item: ApiMedicalHistoryItem): MedicalHistoryEntry {
   const allowedType = ["Surgery", "Hospitalization", "Diagnosis", "Procedure", "Vaccination"];
-  const type = allowedType.includes(item.event_type) ? item.event_type as MedicalHistoryEntry["type"] : "Diagnosis";
+  const type = allowedType.includes(item.event_type)
+    ? (item.event_type as MedicalHistoryEntry["type"])
+    : "Diagnosis";
 
   return {
     id: item.id,
@@ -295,7 +418,8 @@ function mapMedicalHistoryEntry(item: ApiMedicalHistoryItem): MedicalHistoryEntr
     title: item.title,
     description: item.description ?? "",
     facility: item.facility ?? "Not specified",
-    doctorName: item.doctor_name ?? "Care Team"
+    doctorName: item.doctor_name ?? "Care Team",
+    addedBy: item.added_by ?? undefined
   };
 }
 
@@ -339,6 +463,7 @@ export function mapApiPatientFullProfileToLookup(
 ): PatientLookupData {
   return {
     patientId: response.patient.id,
+    vitalId: response.patient.vital_id ?? response.patient.id,
     profile: mapProfileSummary(response.patient),
     age: response.patient.age ?? null,
     allergies: normalizeList(response.patient.allergies),
@@ -369,6 +494,17 @@ export function getBrowserAccessToken() {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+export async function lookupPatientByIdentifier(
+  identifier: string,
+  accessToken: string
+): Promise<PatientLookupData> {
+  const response = await fetchFastApiJson<ApiPatientFullProfileResponse>(
+    `/api/patients/lookup/${encodeURIComponent(identifier)}`,
+    { accessToken }
+  );
+  return mapApiPatientFullProfileToLookup(response);
+}
+
 export async function fetchFastApiJson<T>(
   path: string,
   options: RequestInit & { accessToken?: string | null } = {}
@@ -385,8 +521,22 @@ export async function fetchFastApiJson<T>(
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || `FastAPI request failed with status ${response.status}`);
+    let message = `FastAPI request failed with status ${response.status}`;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      try {
+        const payload = (await response.json()) as { detail?: string; message?: string };
+        message = payload.detail ?? payload.message ?? message;
+      } catch {
+        // Ignore JSON parse failures and fall back to text.
+      }
+    } else {
+      const text = await response.text();
+      if (text.trim()) {
+        message = text;
+      }
+    }
+    throw new Error(message);
   }
 
   return response.json() as Promise<T>;
